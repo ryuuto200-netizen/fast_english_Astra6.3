@@ -1,0 +1,15 @@
+{
+  "name": "Astra English",
+  "short_name": "Astra",
+  "description": "英熟語・英文法の練習と復習",
+  "lang": "ja",
+  "display": "standalone",
+  "start_url": "./",
+  "scope": "./",
+  "background_color": "#f5f8fd",
+  "theme_color": "#f5f8fd",
+  "icons": [
+    { "src": "assets/app-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

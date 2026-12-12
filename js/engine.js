@@ -1,0 +1,295 @@
+export const types = { all: 'すべて', idiom: '英熟語', grammar: '英文法' };
+export const modes = {
+  all: 'すべて',
+  due: '今日の復習',
+  review: '要復習',
+  favorite: 'お気に入り',
+  new: '未学習',
+  unmastered: '未習得',
+  mastered: '習得済み',
+};
+export const labels = { new: '未学習', review: '要復習', learning: '学習中', mastered: '習得済み' };
+export const defaults = () => ({ count: 20, units: [], type: 'all', mode: 'all' });
+export const fresh = () => ({ settings: defaults(), attempts: [], favorites: [], sessions: [], quiz: null });
+export const clamp = (v) => Math.max(1, Math.min(100, Math.round(Number(v)) || 1));
+export const folded = (s) =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\p{Z}\p{P}\p{S}\s]+/gu, '');
+export const flagged = (item) => /見切れ\]|判読不能|要確認\]/.test(item.japanese + item.english);
+export function parseBook(raw) {
+  if (!Array.isArray(raw?.units) || !Array.isArray(raw?.items) || !raw.items.length)
+    throw Error('教材の units と items が見つかりません。教材JSONを選んでください。');
+  const seen = new Set(),
+    ids = new Set();
+  const units = raw.units.map((u) => {
+    if (!Number.isSafeInteger(u?.unit) || u.unit < 1 || seen.has(u.unit) || typeof u.title !== 'string')
+      throw Error('Unitの番号やタイトルを確認してください。');
+    seen.add(u.unit);
+    return { unit: u.unit, title: u.title };
+  });
+  const items = raw.items.map((x, i) => {
+    if (
+      !x ||
+      !['idiom', 'grammar'].includes(x.type) ||
+      ids.has(x.id) ||
+      !seen.has(x.unit) ||
+      !Number.isSafeInteger(x.number) ||
+      x.number <= 0 ||
+      !['id', 'english', 'japanese'].every((k) => typeof x[k] === 'string' && x[k].trim())
+    )
+      throw Error(`${i + 1}問目の項目に不足か重複があります。`);
+    ids.add(x.id);
+    return Object.fromEntries(
+      [
+        'id',
+        'unit',
+        'type',
+        'number',
+        'english',
+        'japanese',
+        'tag',
+        'example_en',
+        'example_ja',
+        'note',
+        'reference',
+      ].map((k) => [k, ['unit', 'number'].includes(k) || typeof x[k] === 'string' ? x[k] : '']),
+    );
+  });
+  if (new Set(items.map((x) => folded(x.japanese))).size < 4) throw Error('4種類以上の訳が必要です。');
+  return { items, units };
+}
+
+export async function fingerprint({ items }) {
+  // Same identity as Fast English, independent of source order or file name.
+  const keys = items.map((x) => [x.id, x.english, x.japanese]).sort(([a], [b]) => a.localeCompare(b));
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(keys)));
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+export function shuffle(source, random = Math.random) {
+  const a = [...source];
+  for (let n = a.length; n > 1; n--) {
+    const j = Math.floor(random() * n);
+    [a[j], a[n - 1]] = [a[n - 1], a[j]];
+  }
+  return a;
+}
+
+const collocations = [
+  /^(?:comeintocontactwith|getintouchwith|getincontactwith|keepintouchwith|keepincontactwith)/,
+  /^(?:carryon|goon|keepon|continue)(?:doing|ing)?$/,
+  /^(?:hangonto|holdonto|clingto|stickto)$/,
+  /^(?:mistakeaforb|takeaforb)$/,
+  /^(?:fromtimetotime|attimes|nowandthen|sometimes|onceinawhile|everyonceinawhile|occasionally)$/,
+  /^(?:owingto|dueto|becauseof|onaccountof|asaresultof)$/,
+  /^(?:must|haveto|needto|beobligedto|hasto)(?:do)?$/,
+  /^(?:putoff|postpone|delay)$/,
+  /^(?:takecareof|lookafter|carefor)$/,
+  /^(?:aslongas|solongas|providedthat|onconditionthat)$/,
+];
+function describe(item) {
+  const ja = item.japanese,
+    en = folded(item.english);
+  const plain = ja.replace(/（[^）]*）|\([^)]*\)|【[^】]*】/g, '');
+  const glossary = plain
+    .split(/[；;／/、，,]/)
+    .map(folded)
+    .filter(Boolean);
+  const aliases = new Set([en]);
+  for (const m of item.note.matchAll(/[≒≈＝=]\s*([^／/\n]+)/g)) {
+    const a = m[1].replace(/〔[^〕]*〕/g, '').split(/[\u3040-\u9fff]/)[0];
+    if (folded(a).length > 2) aliases.add(folded(a));
+  }
+  const shape = /A.*B/.test(ja)
+    ? 'pair'
+    : /^[～〜…]を/.test(plain)
+      ? 'object'
+      : /^[～〜…]に/.test(plain)
+        ? 'indirect'
+        : /[うくぐすむるつぶぬ]$/.test(plain)
+          ? 'verb'
+          : /[いな]$/.test(plain)
+            ? 'adj'
+            : /[～〜…]/.test(plain)
+              ? 'clause'
+              : 'other';
+  return {
+    item,
+    aliases,
+    glossary,
+    shape,
+    group: collocations.findIndex((re) => re.test(en)),
+    full: folded(ja),
+    size: ja.length,
+    head: item.english.toLowerCase().split(' ')[0],
+    doubtful: flagged(item),
+  };
+}
+export function clashes(a, b) {
+  if (a.full === b.full || (a.group >= 0 && a.group === b.group)) return true;
+  for (const alias of a.aliases) if (b.aliases.has(alias)) return true;
+  for (const x of a.glossary)
+    for (const y of b.glossary) {
+      if (x === y || (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x)))) return true;
+    }
+  return false;
+}
+
+export function prepare(book) {
+  const rows = book.items.map(describe);
+  return {
+    ...book,
+    byId: new Map(book.items.map((x) => [x.id, x])),
+    rows: new Map(rows.map((x) => [x.item.id, x])),
+  };
+}
+
+// Matching uses normalized copies only. Every displayed translation comes directly from its item.
+export function choices(book, id, rng = Math.random) {
+  const correct = book.rows.get(id);
+  const pool = [];
+  for (const r of book.rows.values()) {
+    if (r === correct || r.doubtful || clashes(correct, r)) continue;
+    const score =
+      (r.shape === correct.shape ? 4 : 0) +
+      (r.item.type === correct.item.type ? 3 : 0) +
+      (r.head === correct.head ? 0.75 : 0) +
+      (r.glossary.length === correct.glossary.length ? 1.25 : 0) -
+      Math.min(5, Math.abs(Math.log((correct.size + 2) / (r.size + 2))) * 5) +
+      rng() * 4;
+    pool.push({ r, score });
+  }
+  pool.sort((a, b) => b.score - a.score);
+  const selected = [correct];
+  for (const { r } of pool) {
+    if (!selected.some((other) => clashes(r, other))) selected.push(r);
+    if (selected.length === 4) break;
+  }
+  // Small custom books can contain only synonyms.
+  for (const japanese of [
+    '待ち合わせの時刻を決める',
+    '発表の順番を入れ替える',
+    '〜から返事を受け取る',
+    '資料を配り終える',
+    '〜の位置を確認する',
+    '席を譲る',
+    '〜の変更を伝える',
+  ]) {
+    if (selected.length === 4) break;
+    const f = describe({ id: '', english: japanese, japanese, note: '' });
+    if (!selected.some((other) => other.full === f.full)) selected.push(f);
+  }
+  return shuffle(
+    selected.map(({ item }) => ({ id: item.id, text: item.japanese })),
+    rng,
+  );
+}
+
+export function day(time = Date.now()) {
+  const d = new Date(time);
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+}
+export function analyze(attempts) {
+  const records = new Map(),
+    days = new Map();
+  for (const a of attempts) {
+    const d = day(a.time),
+      ok = a.outcome === 'correct';
+    const tally = days.get(d) || { n: 0, correct: 0 };
+    tally.n++;
+    if (ok) tally.correct++;
+    days.set(d, tally);
+    const r = records.get(a.id) || { history: [], correct: 0, streak: 0, days: 0 };
+    r.history.push(a);
+    if (ok) {
+      r.correct++;
+      if (!r.streak || d !== r.lastDay) r.days++;
+      r.streak++;
+    } else {
+      r.days = 0;
+      r.streak = 0;
+    }
+    r.status = !ok ? 'review' : r.days >= 2 && r.streak >= 3 ? 'mastered' : 'learning';
+    r.lastDay = d;
+    r.due = d + [0, 1, 3, 7, 14, 30][Math.min(5, r.days)];
+    records.set(a.id, r);
+  }
+  const today = day();
+  let streak = 0,
+    cursor = days.has(today) ? today : today - 1;
+  while (days.has(cursor--)) streak++;
+  return { records, days, streak, today, tally: days.get(today) || { n: 0, correct: 0 } };
+}
+export function filter(book, settings, stats, favorites) {
+  const units = new Set(settings.units),
+    stars = new Set(favorites);
+  return book.items.filter((item) => {
+    if ((settings.type !== 'all' && item.type !== settings.type) || (units.size && !units.has(item.unit)))
+      return false;
+    const r = stats.records.get(item.id),
+      state = r?.status || 'new';
+    switch (settings.mode) {
+      case 'all':
+        return true;
+      case 'favorite':
+        return stars.has(item.id);
+      case 'due':
+        return !!r && r.due <= stats.today;
+      case 'unmastered':
+        return state !== 'mastered';
+      default:
+        return state === settings.mode;
+    }
+  });
+}
+export function makeSession(book, pool, count, style = 'quiz') {
+  const questions = shuffle(pool)
+    .slice(0, clamp(count))
+    .map(({ id }) => ({ id, choices: style === 'card' ? [] : choices(book, id) }));
+  if (!questions.length) throw Error('出題できる問題がありません。範囲を変更してください。');
+  return {
+    questions,
+    style,
+    index: 0,
+    responses: [],
+    finished: false,
+    totalElapsed: 0,
+    elapsed: 0,
+    flipped: false,
+  };
+}
+
+export function restore(raw, book) {
+  if (!['attempts', 'favorites', 'sessions'].every((k) => Array.isArray(raw?.[k])))
+    throw Error('記録の形式が違います。');
+  const valid = (a) =>
+    a && Number.isFinite(a.time) && a.time >= 0 && a.time < 8.64e15 && Number.isFinite(a.ms) && a.ms >= 0;
+  if (
+    raw.attempts.some(
+      (a) =>
+        !valid(a) || !book.byId.has(a.id) || !['correct', 'wrong', 'skip', 'timeout'].includes(a.outcome),
+    ) ||
+    raw.favorites.some((id) => !book.byId.has(id)) ||
+    raw.sessions.some(
+      (s) =>
+        !valid(s) ||
+        !Number.isSafeInteger(s.total) ||
+        s.total < 1 ||
+        !Number.isSafeInteger(s.correct) ||
+        s.correct < 0 ||
+        s.correct > s.total,
+    )
+  )
+    throw Error('記録に読み取れない項目があります。');
+  return {
+    attempts: raw.attempts
+      .map(({ id, time, ms, outcome }) => ({ id, time, ms, outcome }))
+      .sort((a, b) => a.time - b.time),
+    favorites: [...new Set(raw.favorites)],
+    sessions: raw.sessions
+      .map(({ time, total, correct, ms }) => ({ time, total, correct, ms }))
+      .sort((a, b) => a.time - b.time),
+  };
+}
