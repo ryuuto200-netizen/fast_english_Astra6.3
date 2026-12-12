@@ -1,10 +1,14 @@
-const CACHE = 'astra-english-shell-3';
+const CACHE = 'astra-english-shell-4';
 const files = [
   './',
   './index.html',
   './app.css',
   './menus.css',
   './study.css',
+  './liquid.css',
+  './js/relations.js',
+  './js/glass.js',
+  './js/extras.js',
   './js/study.js',
   './js/course.js',
   './js/panels.js',

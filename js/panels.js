@@ -1,4 +1,4 @@
-import { strategies, unitProgress } from './study.js';
+import { formats, strategies, unitProgress } from './study.js';
 import { icon as i } from './icons.js';
 import { types, modes, folded } from './engine.js';
 import { button as btn, ico, esc, fmt, searchItems, poolOf } from './ui.js';
@@ -59,6 +59,10 @@ function show(title, markup, style, b) {
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   place();
+  if (dialog.classList.contains('pop')) {
+    const rows = find('.pop-items');
+    rows.classList.toggle('slide-menu', rows.scrollHeight <= rows.clientHeight + 1);
+  }
   find('[data-focus]')?.focus({ preventScroll: true });
 }
 dialog.addEventListener('close', () => {
@@ -115,6 +119,7 @@ const studyIcons = {
   all: 'layers',
   due: 'rotate-ccw',
   review: 'circle-dashed',
+  notebook: 'book-marked',
   favorite: 'bookmark',
   new: 'sparkles',
   unmastered: 'book-open',
@@ -144,6 +149,19 @@ export function filterMenu(o, b, which) {
   menu(b, which === 'kind' ? '種類' : '学習状況', rows, 'filters-pop');
 }
 
+export function formatMenu(o, b) {
+  const current = o.data.settings.format || 'quiz';
+  menu(
+    b,
+    '問題形式',
+    Object.entries(formats)
+      .map(([val, [label, hint, icon]]) =>
+        option('choose-format', label, { val, active: val === current, icon, hint }),
+      )
+      .join(''),
+    'strategy-menu',
+  );
+}
 export function strategyMenu(o, b) {
   const active = o.data.settings.strategy || 'lap';
   menu(
@@ -174,36 +192,73 @@ export function books(o, b) {
     'books-pop',
   );
 }
+function fold(label, icon, body) {
+  return `<div class="branch">${option('fold', label, { icon, more: true }).replace('<button ', '<button aria-expanded="false" ')}<div class="folded" inert><div>${body}</div></div></div>`;
+}
 export function settings(o, b) {
-  const themeNames = { system: '自動', light: 'ライト', dark: 'ダーク' };
+  const themes = [
+    ['system', '自動', 'monitor'],
+    ['light', 'ライト', 'sun'],
+    ['dark', 'ダーク', 'moon'],
+  ];
+  const sizes = [
+    ['normal', '標準'],
+    ['large', '大きめ'],
+    ['xl', '特大'],
+  ];
+  const choice = (act, values, current) =>
+    values.map(([val, label, icon]) => option(act, label, { val, icon, active: val === current })).join('');
+  const quick = (act, icon, label) => btn(act, i(icon, 20) + '<span>' + label + '</span>', 'shortcut');
   menu(
     b,
     '設定',
-    option('goal', '1日の目標', { icon: 'target', hint: o.prefs.goal + '問', more: true }) +
+    '<div class="shortcuts">' +
+      quick('goal', 'target', '目標') +
+      quick('remind', 'timer', '通知') +
+      quick('print', 'download', '印刷・PDF') +
+      '</div>' +
+      divider +
+      fold('外観', 'sun', choice('theme', themes, o.prefs.theme)) +
+      fold('問題の文字サイズ', 'pencil', choice('size', sizes, o.prefs.size || 'normal')) +
+      btn(
+        'sound-setting',
+        i('volume-2', 20) + '<span class="caption">解答の効果音</span><span class="switch"></span>',
+        'pop-row',
+        `role="switch" aria-checked="${!!o.prefs.sound}"`,
+      ) +
+      divider +
       option('books', '教材を選ぶ', { icon: 'book-marked', more: true }) +
+      option('import', '教材を追加', { icon: 'upload' }) +
       option('about', '復習のしくみ', { icon: 'circle-help', more: true }) +
       divider +
-      option('appearance', '外観', { icon: 'sun', hint: themeNames[o.prefs.theme], more: true }) +
-      divider +
-      option('backup', '記録を書き出す', { icon: 'download' }) +
-      option('restore', '記録を復元する', { icon: 'upload' }),
+      fold(
+        '記録の移行・保存',
+        'download',
+        option('backup', '記録を書き出す', { icon: 'download' }) +
+          option('merge', '別端末の記録を追加', { icon: 'plus' }) +
+          option('restore', '記録を復元する', { icon: 'upload' }),
+      ),
     'settings-pop',
   );
 }
-export function appearance(o, b) {
-  menu(
-    b,
-    '外観',
-    [
-      ['system', '自動', 'monitor'],
-      ['light', 'ライト', 'sun'],
-      ['dark', 'ダーク', 'moon'],
-    ]
-      .map(([val, label, icon]) => option('theme', label, { val, icon, active: val === o.prefs.theme }))
-      .join(''),
-  );
-}
 
+export function toggleBranch(trigger) {
+  const open = trigger.getAttribute('aria-expanded') !== 'true';
+  for (const el of dialog.querySelectorAll('.branch>button')) {
+    const active = el === trigger && open;
+    el.setAttribute('aria-expanded', active);
+    el.nextElementSibling.inert = !active;
+  }
+  const list = find('.pop-items');
+  list.classList.remove('slide-menu');
+  setTimeout(() => {
+    if (!trigger.isConnected) return;
+    list.classList.toggle('slide-menu', list.scrollHeight <= list.clientHeight + 1);
+    if (open && trigger.parentElement.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom)
+      list.scrollTop +=
+        trigger.parentElement.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
+  }, 320);
+}
 export function units(o, view = 'grid', trigger) {
   const library = o.view === 'library';
   const rows = [...o.book.units].sort((a, b) => a.unit - b.unit);

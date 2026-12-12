@@ -79,5 +79,16 @@ test('prioritize mistakes over unknowns, limit reviews to the selected units, an
   assert.equal(o.stats.records.get('i874').due - day(), 3);
   assert.equal(o.stats.records.get('i873').due - day(), 1);
   o.data.examDate = new Date((day() + 7) * 86400000).toISOString().slice(0, 10);
-  assert.deepEqual(dailyPlan(o), { remaining: 70, days: 7, target: 10 });
+  assert.deepEqual(dailyPlan(o), {
+    days: 7,
+    seen: 3,
+    mastered: 0,
+    total: 70,
+    unseen: 67,
+    quota: 10,
+    target: 8,
+    due: 1,
+    minutes: 2,
+    estimated: true,
+  });
 });

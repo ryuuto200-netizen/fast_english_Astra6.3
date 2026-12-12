@@ -1,9 +1,11 @@
+import { related, cloze } from './relations.js';
 export const types = { all: 'すべて', idiom: '英熟語', grammar: '英文法' };
 export const modes = {
   all: 'すべて',
   due: '今日の復習',
   review: '要復習',
   favorite: 'お気に入り',
+  notebook: '苦手単語帳',
   new: '未学習',
   unmastered: '未習得',
   mastered: '習得済み',
@@ -118,6 +120,8 @@ function describe(item) {
   return {
     item,
     aliases,
+    en,
+    exclude: new Set(),
     glossary,
     shape,
     group: collocations.findIndex((re) => re.test(en)),
@@ -128,7 +132,7 @@ function describe(item) {
   };
 }
 export function clashes(a, b) {
-  if (a.full === b.full || (a.group >= 0 && a.group === b.group)) return true;
+  if (a.exclude.has(b.item.id) || a.full === b.full || (a.group >= 0 && a.group === b.group)) return true;
   for (const alias of a.aliases) if (b.aliases.has(alias)) return true;
   for (const x of a.glossary)
     for (const y of b.glossary) {
@@ -147,15 +151,22 @@ export function prepare(book) {
 }
 
 // Matching uses normalized copies only. Every displayed translation comes directly from its item.
-export function choices(book, id, rng = Math.random) {
+export function choices(book, id, rng = Math.random, style = 'quiz', record) {
+  const links = related(book, id);
+  const near = new Set(links.similar.map((x) => x.item.id));
+  const same = new Set(links.same.map((x) => x.item.id));
+  const lastMistake = record?.history.findLast((a) => a.outcome === 'wrong' && a.selected)?.selected;
+  const reverse = style === 'reverse';
   const correct = book.rows.get(id);
   const pool = [];
   for (const r of book.rows.values()) {
-    if (r === correct || r.doubtful || clashes(correct, r)) continue;
+    if (r === correct || same.has(r.item.id) || r.doubtful || clashes(correct, r)) continue;
     const score =
       (r.shape === correct.shape ? 4 : 0) +
       (r.item.type === correct.item.type ? 3 : 0) +
-      (r.head === correct.head ? 0.75 : 0) +
+      (r.head === correct.head ? 1.5 : 0) +
+      (near.has(r.item.id) ? (style === 'contrast' ? 15 : 3) : 0) +
+      (lastMistake === r.item.id ? 6 : 0) +
       (r.glossary.length === correct.glossary.length ? 1.25 : 0) -
       Math.min(5, Math.abs(Math.log((correct.size + 2) / (r.size + 2))) * 5) +
       rng() * 4;
@@ -167,6 +178,7 @@ export function choices(book, id, rng = Math.random) {
     if (!selected.some((other) => clashes(r, other))) selected.push(r);
     if (selected.length === 4) break;
   }
+  let fallback = 0;
   // Small custom books can contain only synonyms.
   for (const japanese of [
     '待ち合わせの時刻を決める',
@@ -178,11 +190,20 @@ export function choices(book, id, rng = Math.random) {
     '〜の変更を伝える',
   ]) {
     if (selected.length === 4) break;
-    const f = describe({ id: '', english: japanese, japanese, note: '' });
+    const english = [
+      'arrange a meeting',
+      'change the order',
+      'hear back from',
+      'finish handing out',
+      'locate the venue',
+      'offer a seat',
+      'announce a change',
+    ][fallback++];
+    const f = describe({ id: '', english, japanese, note: '' });
     if (!selected.some((other) => other.full === f.full)) selected.push(f);
   }
   return shuffle(
-    selected.map(({ item }) => ({ id: item.id, text: item.japanese })),
+    selected.map(({ item }) => ({ id: item.id, text: reverse ? item.english : item.japanese })),
     rng,
   );
 }
@@ -204,18 +225,20 @@ export function analyze(attempts) {
     days.set(d, tally);
     const r = records.get(a.id) || { history: [], correct: 0, streak: 0, days: 0 };
     r.history.push(a);
-    if (ok) {
-      r.correct++;
+    if (ok) r.correct++;
+    if (!ok || a.unsure) r.weak = true;
+    if (ok && !a.unsure) {
       if (!r.streak || d !== r.lastDay) r.days++;
       r.streak++;
     } else {
       r.days = 0;
       r.streak = 0;
     }
-    r.status = !ok ? 'review' : r.days >= 2 && r.streak >= 3 ? 'mastered' : 'learning';
+    r.status = !ok || a.unsure ? 'review' : r.days >= 2 && r.streak >= 3 ? 'mastered' : 'learning';
+    if (r.status === 'mastered') r.weak = false;
     r.lastDay = d;
     let interval = [0, 1, 3, 7, 14, 30][Math.min(5, r.days)];
-    if (ok && a.timed) {
+    if (ok && !a.unsure && a.timed) {
       if (a.ms >= 8000 || r.history.at(-2)?.outcome === 'wrong' || r.history.at(-2)?.outcome === 'skip')
         interval = 1;
       else if (a.ms <= 3000 && r.history.length === 1) interval = 3;
@@ -242,6 +265,8 @@ export function filter(book, settings, stats, favorites) {
         return true;
       case 'favorite':
         return stars.has(item.id);
+      case 'notebook':
+        return !!r?.weak;
       case 'due':
         return !!r && r.due <= stats.today;
       case 'unmastered':
@@ -251,10 +276,48 @@ export function filter(book, settings, stats, favorites) {
     }
   });
 }
-export function makeSession(book, pool, count, style = 'quiz') {
+export function question(book, id, style, record) {
+  const item = book.byId.get(id);
+  if (style === 'cloze') {
+    const blank = cloze(item);
+    if (blank) {
+      const seen = new Set([
+        blank.answer.toLowerCase(),
+        ...(item.english.toLowerCase().match(/[a-z]+/g) || []),
+      ]);
+      const picks = [{ id, text: blank.answer }];
+      const candidates = choices(book, id, Math.random, 'contrast', record)
+        .filter((c) => c.id !== id && book.byId.has(c.id))
+        .map((c) => cloze(book.byId.get(c.id)))
+        .filter((x) => x && x.particle === blank.particle)
+        .map((x) => x.answer);
+      candidates.push(
+        ...shuffle(
+          blank.particle
+            ? ['of', 'by', 'after', 'to', 'from', 'in', 'out', 'up', 'off', 'with', 'over', 'on']
+            : ['keep', 'take', 'get', 'give', 'bring', 'make', 'come', 'seem'],
+        ),
+      );
+      for (const token of candidates) {
+        const t = token.toLowerCase();
+        if (seen.has(t)) continue;
+        if (/^(?:on|upon)$/.test(t) && /^(?:on|upon)$/i.test(blank.answer)) continue;
+        const alternate = folded(blank.prompt.replace('_____', t));
+        if ([...book.rows.values()].some((r) => r.en === alternate && clashes(book.rows.get(id), r)))
+          continue;
+        seen.add(t);
+        picks.push({ id: '', text: /^[A-Z]/.test(blank.answer) ? t[0].toUpperCase() + t.slice(1) : t });
+        if (picks.length === 4) break;
+      }
+      if (picks.length === 4) return { id, prompt: blank.prompt, choices: shuffle(picks) };
+    }
+  }
+  return { id, choices: style === 'card' ? [] : choices(book, id, Math.random, style, record) };
+}
+export function makeSession(book, pool, count, style = 'quiz', records) {
   const questions = shuffle(pool)
     .slice(0, clamp(count))
-    .map(({ id }) => ({ id, choices: style === 'card' ? [] : choices(book, id) }));
+    .map(({ id }) => question(book, id, style, records?.get(id)));
   if (!questions.length) throw Error('出題できる問題がありません。範囲を変更してください。');
   return {
     questions,
@@ -292,7 +355,9 @@ export function restore(raw, book) {
     throw Error('記録に読み取れない項目があります。');
   return {
     attempts: raw.attempts
-      .map(({ id, time, ms, outcome, timed }) => ({
+      .map(({ id, time, ms, outcome, timed, unsure, selected }) => ({
+        ...(unsure === true ? { unsure } : {}),
+        ...(book.byId.has(selected) ? { selected } : {}),
         id,
         time,
         ms,

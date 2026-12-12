@@ -1169,7 +1169,13 @@ export const course={
 };
 export const courseId='8bd1682c3dc9471684d820d91e2dce69ff314943c57a1ce9d522804edc4db169';
 export function linkSynonyms(book){
-  for(const [a,b] of synonyms) {
+  for(const [a,b] of [...synonyms,['i14','i579'],['i44','i135'],['i135','i569'],['i135','i684']]) {
+    // These broad exclusions prevent ambiguous choices but are not equivalents.
+    if (['i123:i675','i42:i862','i732:i772','i732:i862','i595:i707','i707:i747','i707:i854','g22:i720','i238:i777','i661:i777'].includes(a+':'+b)) {
+      book.rows.get(a).exclude.add(b);
+      book.rows.get(b).exclude.add(a);
+      continue;
+    }
     book.rows.get(a).aliases.add('pair:'+a+':'+b);
     book.rows.get(b).aliases.add('pair:'+a+':'+b);
   }

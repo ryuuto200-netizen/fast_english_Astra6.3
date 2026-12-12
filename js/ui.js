@@ -1,3 +1,5 @@
+import { related } from './relations.js';
+import { formats } from './study.js';
 import {
   practicePlan,
   strategies,
@@ -40,6 +42,7 @@ export function button(action, contents, cls = '', attrs = '') {
     'detail',
     'about',
     'strategy',
+    'format',
     'presets',
     'schedule',
   ].includes(action)
@@ -56,7 +59,7 @@ export const tabs = (act, items, current) =>
 export function shell(view, body) {
   return `<header><div class="frame top">
     <a href="#home" class="brand" aria-label="Astra ホーム"><img src="./assets/mark.svg" width="38" height="38" alt="">Astra</a>
-    <nav aria-label="メイン">${[
+    <nav aria-label="メイン"><div class="nav-track">${[
       ['home', 'layers', '練習'],
       ['library', 'book-open', '問題帳'],
       ['stats', 'chart-column', '学習記録'],
@@ -66,7 +69,7 @@ export function shell(view, body) {
           `<a href="#${id}" ${id === view ? 'aria-current="page"' : ''}>${i(ic, 19)}<span>${label}</span></a>`,
       )
       .join('')}
-    <span class="divider"></span>${ico('settings', 'settings', '設定')}</nav>
+    </div><span class="divider"></span>${ico('settings', 'settings', '設定')}</nav>
   </div></header><main tabindex="-1" class="frame ${view}">${body}</main>`;
 }
 const bookName = (o) =>
@@ -113,7 +116,7 @@ export function presets(o) {
 export function examForm(o) {
   const today = new Date(o.stats.today * 86400000).toISOString().slice(0, 10);
   return `<label for="exam-date">テストを受ける日</label><input type="date" id="exam-date" min="${today}" value="${esc(o.data.examDate || '')}" required>
- <p class="sub">選択中のUnitと教材の種類に合わせて、未習得の問題を前日までに一度ずつ解く目安を表示します。</p>`;
+ <p class="sub">選択中の種類・Unitが対象です。前日までに初回学習を終えるペースに、期限が来た復習を加えます。</p>`;
 }
 function examRow(o) {
   const plan = dailyPlan(o);
@@ -125,13 +128,20 @@ function examRow(o) {
         ? '今日がテスト'
         : `あと${plan.days}日`;
   const guide =
-    plan && plan.days >= 0
-      ? `<small>未習得 ${fmt(plan.remaining)}問　${plan.remaining ? '1日 ' + fmt(plan.target) + '問が目安' : '全問習得済み'}</small>`
-      : '';
-  return button(
+    plan && plan.days >= 0 ? `<small>${esc(o.data.examDate)} · 未学習 ${plan.unseen}問</small>` : '';
+  const link = button(
     'schedule',
     `<span class="tile mint">${i('target', 21)}</span><strong>テスト日${guide}</strong><span class="date-hint">${hint}</span>${i('chevron-right', 18)}`,
     'review-row',
+  );
+  if (!guide) return link;
+  return (
+    link +
+    `<div class="exam-plan">
+    <div class="facts">${fact('学習率', pct(plan.seen, plan.total))}${fact('習得率', pct(plan.mastered, plan.total))}${fact('今日残り', plan.target + '問')}</div>
+    <p class="sub">新規 ${plan.target - plan.due}問 ＋ 復習 ${plan.due}問 · 約${plan.minutes}分${plan.estimated ? '（1問8秒換算）' : ''}</p>
+    ${plan.target ? button('daily', '今日の分を解く' + (plan.target > 100 ? '（先に100問）' : '') + i('arrow-right', 16), 'secondary wide') : '今日の予定は完了です'}
+    </div>`
   );
 }
 export function home(o) {
@@ -157,7 +167,7 @@ export function home(o) {
     </div>
     <div class="row method">
     ${button('strategy', i(icon, 17) + title + i('chevron-down', 14), 'strategy')}
-    <span class="sub">${hint}</span></div>
+    ${button('format', i(formats[s.format || 'quiz'][2], 17) + formats[s.format || 'quiz'][0] + i('chevron-down', 14), 'strategy')}</div>
     ${slider('count', s.count, '問題数')}
     <div class="launch">
       <p id="limit" class="sub" ${count >= s.count ? 'hidden' : ''}>${count ? '対象の' + count + '問を出題します' : '絞り込みを変更してください'}</p>
@@ -174,18 +184,20 @@ export function home(o) {
     );
   const review = `<section class="panel quick"><div class="row"><h2>復習と計画</h2><small class="sub">${rangeLabel(s.units, book.units)}</small>${ico('about', 'circle-help', '復習のしくみ')}</div>
     ${row('due', 'rotate-ccw', '今日の復習', due, 'orange')}
+    ${row('notebook', 'book-marked', '苦手単語帳', scoped(o, 'notebook').length, 'mint')}
     ${row('favorite', 'bookmark', 'お気に入り', scoped(o, 'favorite').length, 'violet')}
     ${examRow(o)}
   </section>`;
   const phrase = `<section class="panel phrase"><div class="row"><h2>${i('sparkles', 18)}今日のフレーズ</h2>${mark(featured.id, o)}</div>
-    <div class="line"><h3 lang="en">${esc(featured.english)}</h3>${speak(featured.id)}</div>
+    <div class="line"><h3 lang="en">${englishText(featured.english)}</h3>${speak(featured.id)}</div>
     <button class="peek" data-act="detail" data-id="${esc(featured.id)}"><span>${esc(featured.japanese)}</span>${i('chevron-right', 17)}</button>
     ${featured.example_en ? `<p class="phrase-example" lang="en">${rich(featured.example_en)}</p>` : ''}</section>`;
   return `${resume ? button('resume', i('play', 18) + '<strong>続きから再開</strong><span>' + (q.index + 1) + ' / ' + q.questions.length + ' 問</span>' + i('arrow-right'), 'resume') : ''}
+    ${o.data.returnQuiz ? button('return-quiz', i('arrow-left', 16) + '元の練習に戻る', 'secondary wide return-quiz') : ''}
     ${banner(o)}<div class="grid">
       <div class="stack">${controls}
       <div class="source">${i('book-open', 17)}<span>${fmt(book.items.length)}問 ・ ${book.units.length} Unit</span>
-        ${button('import', i('upload', 16) + '教材を追加', 'textbtn')}</div></div>
+        <span>${hint}</span></div></div>
       <div class="stack">${review}${phrase}</div>
     </div>`;
 }
@@ -202,7 +214,57 @@ export function notes(x) {
         : ''
     }`;
 }
+const englishText = (s) => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
 const meta = (x) => `<span class="meta">Unit ${x.unit} <b>·</b> ${types[x.type]} ${x.number}</span>`;
+function relatedRows(o, x) {
+  const { same, similar } = related(o.book, x.id);
+  const section = (list, title) =>
+    list.length
+      ? `<h3 class="section-label">${title}</h3>${list
+          .map(({ item }) =>
+            button(
+              'jump',
+              `<span><b lang="en">${englishText(item.english)}</b><small>${esc(item.japanese)}</small></span>${i('chevron-right', 17)}`,
+              'relation',
+              `data-id="${esc(item.id)}" data-from="${esc(x.id)}"`,
+            ),
+          )
+          .join('')}`
+      : '';
+  if (!same.length && !similar.length) return '';
+  return `<div class="related">${section(same, '類義語・共通の意味')}${section(similar, '形・スペルが似た表現')}
+    ${button('drill', i('layers', 18) + '関連表現をまとめて練習', 'secondary wide', `data-id="${esc(x.id)}"`)}</div>`;
+}
+export function comparison(o, id, from) {
+  const x = o.book.byId.get(from);
+  const { same, similar } = related(o.book, from);
+  const pair = [...same, ...similar].find((y) => y.item.id === id);
+  const note =
+    pair?.note ||
+    (pair?.match
+      ? `「${pair.match}」という意味が共通します。ほかの訳も確認しましょう。`
+      : same.includes(pair)
+        ? '意味の近い表現です。後ろに続く語の形も比べてみましょう。'
+        : pair?.shared
+          ? `共通する語は「${pair.shared}」。その前後の語と訳に注目しましょう。`
+          : '語順や前置詞と、訳の違いに注目しましょう。');
+  return `<div class="compare">${button('back-detail', i('arrow-left', 17) + ' 戻る', 'textbtn')}
+    <b lang="en">${englishText(x.english)}</b><span>${esc(x.japanese)}</span><p>${esc(note)}</p></div>`;
+}
+export function previous(o) {
+  const q = o.data.quiz;
+  return q.responses
+    .slice(0, q.index)
+    .map((a, k) => {
+      const x = o.book.byId.get(a.id),
+        picked = q.questions[k].choices[a.choice];
+      return `<div class="past-item"><b>${k + 1}. ${englishText(x.english)}</b><p>${esc(x.japanese)}</p>
+    <small class="${a.outcome === 'correct' ? 'yes' : 'no'}">${a.outcome === 'correct' ? '正解' : picked ? '選択　' + esc(picked.text) : '要復習'}</small>
+    ${button('detail', '詳細' + i('chevron-right', 15), 'textbtn', `data-id="${esc(x.id)}"`)}</div>`;
+    })
+    .reverse()
+    .join('');
+}
 export function quiz(o) {
   const {
       book,
@@ -213,42 +275,58 @@ export function quiz(o) {
   const r = q.responses[q.index],
     last = q.index === q.questions.length - 1,
     card = q.style === 'card';
+  const reverse = q.style === 'reverse',
+    mock = q.style === 'mock',
+    hidden = reverse || !!item.prompt;
+  const prompt = item.prompt || (reverse ? x.japanese : x.english);
   const ok = r?.outcome === 'correct',
     other = book.byId.get(item.choices[r?.choice]?.id);
   const options = item.choices
     .map((c, k) => {
-      const answer = r && c.id === x.id,
-        wrong = r && k === r.choice && !ok;
+      const answer = !mock && r && c.id === x.id,
+        wrong = !mock && r && k === r.choice && !ok;
       const badge = answer ? i('check') : wrong ? i('x') : k + 1;
       return button(
         'answer',
-        `<span>${badge}</span><b>${esc(c.text)}</b>`,
-        'option' + (answer ? ' correct' : wrong ? ' wrong' : ''),
+        `<span>${badge}</span><b>${reverse ? englishText(c.text) : esc(c.text)}</b>`,
+        'option' + (answer ? ' correct' : wrong ? ' wrong' : mock && r?.choice === k ? ' picked' : ''),
         `data-val="${k}" ${r ? 'disabled' : ''}`,
       );
     })
     .join('');
   const canSee = card && (q.flipped || r);
   return `<main tabindex="-1" class="quiz">
-    <div class="qbar"><div class="row">${ico('pause', 'x', '中断してホームへ')}<div class="qindex"><b>${q.index + 1}</b> / ${q.questions.length}</div><div class="clock">${i('timer', 17)}<time id="clock">${clock(q.totalElapsed)}</time></div></div>
+    <div class="qbar"><div class="row">${ico('pause', 'x', '中断してホームへ')}<div class="qindex">${q.index && !mock ? button('previous', i('rotate-ccw', 16), 'iconbtn', 'aria-label="前の問題を確認"') : ''}<b>${q.index + 1}</b> / ${q.questions.length}</div><div class="clock">${i('timer', 17)}<time id="clock">${clock(q.totalElapsed)}</time></div></div>
       <div class="meter"><div style="width:${(q.responses.length / q.questions.length) * 100}%"></div></div>
     </div>
     <div class="panel prompt ${card ? 'flash' : ''}">
-      <div class="row">${meta(x)}${item.again ? '<small class="redo">解き直し</small>' : ''}<div class="line">${speak(x.id)}${mark(x.id, o)}</div></div>
-      <h1 lang="en" class="${x.english.length > 30 ? 'long' : ''}">${esc(x.english)}</h1>
+      <div class="row">${meta(x)}${item.again ? '<small class="redo">解き直し</small>' : ''}<div class="line">${hidden && !r ? '' : speak(x.id)}${mark(x.id, o)}</div></div>
+      <h1 lang="${reverse ? 'ja' : 'en'}" class="${prompt.length > 30 || reverse ? 'long' : ''}">${reverse ? esc(prompt) : englishText(prompt)}</h1>
+      ${item.prompt ? `<p>${esc(x.japanese)}</p>` : mock ? '<p class="sub">模擬テスト · 最後にまとめて採点</p>' : ''}
       ${canSee ? `<div class="answer-back"><h3>${esc(x.japanese)}</h3>${notes(x)}</div>` : ''}
     </div>
     ${card ? '' : `<div class="answers">${options}</div>`}
     ${
       r
-        ? `<div class="feedback ${ok ? 'yes' : 'no'}"><div role="status"><h2>${i(ok ? 'circle-check' : 'rotate-ccw')}${ok ? '正解！' : r.outcome === 'skip' ? '覚えておこう' : 'もう一度復習しよう'}</h2></div>
-      ${card ? '' : `<b>${esc(x.japanese)}</b>${other && !ok ? `<p>選んだ訳は <strong lang="en">${esc(other.english)}</strong> の意味です。</p>` : ''}${notes(x)}`}
-       ${r.gap != null ? `<p>${r.gap ? 'あと' + r.gap + '問解いたら' : '次に'}もう一度出題します。</p>` : ''}</div>`
+        ? mock
+          ? '<div class="feedback" role="status">解答を記録しました</div>'
+          : `<div class="feedback ${ok ? 'yes' : 'no'}"><div role="status"><h2>${i(ok ? 'circle-check' : 'rotate-ccw')}${ok ? '正解！' : r.outcome === 'skip' ? '覚えておこう' : 'もう一度復習しよう'}</h2></div>
+      ${card ? '' : `<b>${hidden ? englishText(x.english) + '<br>' : ''}${esc(x.japanese)}</b>${other && !ok ? `<p>選んだ表現　${englishText(other.english)} · ${esc(other.japanese)}</p>` : ''}${notes(x)}`}
+       ${r.gap != null ? `<p>${r.gap ? 'あと' + r.gap + '問解いたら' : '次に'}もう一度出題します。</p>` : ''}
+      ${button('detail', i('book-open', 17) + ' 関連表現・メモ' + i('chevron-right', 16), 'textbtn', `data-id="${esc(x.id)}"`)}</div>
+      ${relatedRows(o, x)}`
         : ''
     }
     <div class="actions">${
       r
-        ? button('next', (last ? '結果を見る' : '次の問題へ') + i('arrow-right'), 'primary wide')
+        ? (mock || ok
+            ? button(
+                'unsure',
+                i(r.unsure ? 'check' : 'circle-help', 17) + '自信なし',
+                'secondary unsure',
+                `aria-pressed="${!!r.unsure}"`,
+              )
+            : '') + button('next', (last ? '結果を見る' : '次の問題へ') + i('arrow-right'), 'primary wide')
         : !card
           ? button('skip', 'わからない', 'skip wide')
           : q.flipped
@@ -273,17 +351,18 @@ export function result(o) {
     : '';
   const done = q.lap?.endsRound;
   return `<section class="panel score">
-    <div class="tile orange">${i('trophy', 26)}</div><h1>${done ? '一周完了！' : '練習完了！'}</h1>
+    <div class="tile orange">${i('trophy', 26)}</div><h1>${q.style === 'mock' ? '模擬テスト結果' : done ? '一周完了！' : '練習完了！'}</h1>
     <div class="score-num"><b>${right}</b> / ${total} 問正解</div>
     <div class="facts">${fact(extra.length ? '初回正答率' : '正答率', pct(right, total))}${fact('経過時間', clock(q.totalElapsed))}${fact('平均解答', (ms / total / 1000).toFixed(1) + '秒')}</div>
     ${retries}
+    ${o.data.returnQuiz ? button('return-quiz', i('arrow-left', 16) + '元の練習に戻る', 'secondary wide return-quiz') : ''}
     ${right < total ? button('retry', i('rotate-ccw') + '間違えた' + (total - right) + '問を復習', 'primary wide') : button('newset', '新しい問題を解く' + i('arrow-right'), 'primary wide')}
     <div class="line">${button('repeat', '同じ問題を解く', 'secondary')}${button('home', 'ホームへ', 'secondary')}</div></section>
     <section class="panel log"><h2>解答の振り返り</h2>${q.responses
       .map((a, k) => {
         const x = book.byId.get(a.id);
         return `<div class="word"><span class="${a.outcome === 'correct' ? 'yes' : 'no'}">${i(a.outcome === 'correct' ? 'circle-check' : a.outcome === 'wrong' ? 'circle-x' : 'circle-help')}</span>
-        <button data-act="detail" data-id="${esc(x.id)}"><b lang="en">${esc(x.english)}</b><span>${q.questions[k].again ? '解き直し · ' : ''}${esc(x.japanese)}</span></button>${mark(x.id, o)}</div>`;
+        <button data-act="detail" data-id="${esc(x.id)}"><b lang="en">${englishText(x.english)}</b><span>${a.unsure ? '自信なし · ' : ''}${q.questions[k].again ? '解き直し · ' : ''}${esc(x.japanese)}</span>${a.outcome !== 'correct' && q.questions[k].choices[a.choice] ? `<small class="no">選択　${esc(q.questions[k].choices[a.choice].text)}</small>` : ''}</button>${mark(x.id, o)}</div>`;
       })
       .join('')}</section>`;
 }
@@ -292,15 +371,17 @@ export function detail(o, id) {
     r = o.stats.records.get(id);
   const attempts = r?.history.slice(-8).reverse() || [];
   return `<div class="detail"><div class="row">${meta(x)}<div class="line">${speak(id)}${mark(id, o)}</div></div>
-    <h2 lang="en">${esc(x.english)}</h2><h3>${esc(x.japanese)}</h3>${notes(x)}
+    <h2 lang="en">${englishText(x.english)}</h2><h3>${esc(x.japanese)}</h3>${notes(x)}
+    <label class="memo">自分のメモ<textarea data-note="${esc(id)}" maxlength="1500" rows="2" placeholder="覚え方を入力（自動保存）">${esc(Object.hasOwn(o.data.notes || {}, id) ? o.data.notes[id] : '')}</textarea></label>
+    ${relatedRows(o, x)}
     <h3 class="section-label">解答履歴　${r ? fmt(r.history.length) + '回 ・ 正答率 ' + pct(r.correct, r.history.length) : '未学習'}</h3>
-    ${attempts.map((a) => `<div class="row history"><span class="${a.outcome === 'correct' ? 'yes' : 'no'}">${{ correct: '正解', wrong: '不正解', skip: 'わからない', timeout: '時間切れ' }[a.outcome]}</span><time>${new Date(a.time).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>${(a.ms / 1000).toFixed(1)}秒</div>`).join('')}</div>`;
+    ${attempts.map((a) => `<div class="row history"><span class="${a.outcome === 'correct' ? 'yes' : 'no'}">${{ correct: '正解', wrong: '不正解', skip: 'わからない', timeout: '時間切れ' }[a.outcome]}${a.unsure ? ' · 自信なし' : ''}</span><time>${new Date(a.time).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>${(a.ms / 1000).toFixed(1)}秒</div>`).join('')}</div>`;
 }
 const fact = (label, value) => `<div><b>${value}</b><span>${label}</span></div>`;
 export function library(o) {
-  return `<div class="pagehead row"><h1>問題帳</h1>${button('cards', i('square-stack', 18) + '暗記カード', 'secondary')}</div>
+  return `<div class="pagehead row"><h1>問題帳</h1><div class="line">${ico('print', 'download', '表示範囲を印刷・PDF保存')}${button('cards', i('square-stack', 18) + '暗記カード', 'secondary')}</div></div>
     <section class="panel catalog">
-      <label class="search">${i('search')}<input type="search" id="search" aria-label="問題を検索" value="${esc(o.search)}" placeholder="英語・日本語・番号で検索"></label>
+      <label class="search">${i('search')}<input type="search" id="search" aria-label="問題を検索" value="${esc(o.search)}" placeholder="英語・日本語・番号・メモで検索"></label>
       <div class="filters">
       ${button('kind', '<span>' + types[o.kind] + '</span>' + i('chevron-down', 14), 'filter-button', 'aria-label="種類 ' + types[o.kind] + '"')}
       ${button('scope', '<span>' + (o.scope === 'all' ? '学習状況' : modes[o.scope] || labels[o.scope]) + '</span>' + i('chevron-down', 14), 'filter-button')}
@@ -320,18 +401,30 @@ export function searchItems(o) {
       !query ||
       String(x.number) === query ||
       folded(x.english).includes(query) ||
-      folded(x.japanese).includes(query),
+      folded(x.japanese).includes(query) ||
+      folded(String(o.data.notes?.[x.id] || '')).includes(query),
   );
 }
 export function list(o) {
   const filtered = searchItems(o);
   return (
+    (o.scope === 'notebook'
+      ? '<p class="sub">間違い・わからない・自信なしを自動で集め、習得したら外します。</p>' +
+        (filtered.length
+          ? button(
+              'practice-list',
+              Math.min(filtered.length, o.data.settings.count) + '問を復習する' + i('arrow-right', 18),
+              'primary wide',
+            )
+          : '')
+      : '') +
     `<div class="sub row">${fmt(filtered.length)} 件${o.search || o.scope !== 'all' || o.kind !== 'all' || o.libraryUnits.length > 0 ? button('clear', '絞り込み解除', 'textbtn') : ''}</div>` +
+    (!filtered.length ? '<p class="empty">対象の問題がありません。絞り込みを変えてみましょう。</p>' : '') +
     filtered
       .slice(0, o.limit)
       .map((x) => {
         const state = o.stats.records.get(x.id)?.status || 'new';
-        return `<div class="word"><button data-act="detail" data-id="${esc(x.id)}">${meta(x)}<b lang="en">${esc(x.english)}</b><span>${esc(x.japanese)}</span></button><small class="badge ${state}">${labels[state]}</small>${mark(x.id, o)}</div>`;
+        return `<div class="word"><button data-act="detail" data-id="${esc(x.id)}">${meta(x)}<b lang="en">${englishText(x.english)}</b><span>${esc(x.japanese)}</span></button><small class="badge ${state}">${labels[state]}</small>${mark(x.id, o)}</div>`;
       })
       .join('') +
     (filtered.length > o.limit ? button('more', 'さらに表示' + i('chevron-down'), 'secondary wide') : '')
@@ -403,7 +496,7 @@ function rankings(o) {
       const r = records.get(x.id);
       return button(
         'detail',
-        `<span>${index + 1}</span><span><b lang="en">${esc(x.english)}</b><small>Unit ${x.unit} · ${r.history.length - r.correct}回ミス</small></span><b>${pct(r.correct, r.history.length)}</b>${i('chevron-right', 16)}`,
+        `<span>${index + 1}</span><span><b lang="en">${englishText(x.english)}</b><small>Unit ${x.unit} · ${r.history.length - r.correct}回ミス</small></span><b>${pct(r.correct, r.history.length)}</b>${i('chevron-right', 16)}`,
         'rank-row',
         `data-id="${esc(x.id)}"`,
       );
