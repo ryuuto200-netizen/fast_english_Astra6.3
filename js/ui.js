@@ -1,3 +1,5 @@
+import { rangeLabel } from './ranges.js';
+import { courseId } from './course.js';
 import { icon as i } from './icons.js';
 import { labels, types, modes, filter, flagged, folded } from './engine.js';
 export const fmt = (n) => n.toLocaleString('ja-JP');
@@ -18,7 +20,12 @@ export const mark = (id, o) =>
 export const speak = (id) =>
   `<button class="iconbtn sound" aria-label="発音を聞く" data-act="speak" data-id="${esc(id)}">${i('volume-2', 21)}</button>`;
 export function button(action, contents, cls = '', attrs = '') {
-  return `<button data-act="${action}" class="${cls}" ${attrs}>${contents}</button>`;
+  const popup = ['mode', 'kind', 'scope', 'units', 'settings', 'books', 'goal', 'detail', 'about'].includes(
+    action,
+  )
+    ? 'aria-haspopup="dialog"'
+    : '';
+  return `<button ${popup} data-act="${action}" class="${cls}" ${attrs}>${contents}</button>`;
 }
 export const ico = (act, name, label, cls = '') =>
   button(act, i(name), 'iconbtn ' + cls, `aria-label="${label}"`);
@@ -42,8 +49,8 @@ export function shell(view, body) {
     <span class="divider"></span>${ico('settings', 'settings', '設定')}</nav>
   </div></header><main tabindex="-1" class="frame ${view}">${body}</main>`;
 }
-export const rangeLabel = (units) =>
-  units.length === 0 ? '全Unit' : units.length === 1 ? 'Unit ' + units[0] : units.length + ' Unit';
+const bookName = (o) =>
+  o.id === courseId ? '英熟語・英文法' : o.id === 'starter' ? 'スターター' : 'マイ教材';
 export function poolOf(o, custom) {
   return filter(o.book, custom || o.data.settings, o.stats, o.data.favorites);
 }
@@ -82,10 +89,10 @@ export function home(o) {
   const featured = book.items[(stats.today + 9) % book.items.length];
   const controls = `<section class="panel practice">
     <div class="row heading"><h2>練習メニュー</h2>
-      ${button('books', i('book-marked', 16) + (o.id === 'starter' ? 'スターター' : 'マイ教材') + i('chevron-down', 15), 'book-switch')}</div>
+      ${button('books', i('book-marked', 16) + bookName(o) + i('chevron-down', 15), 'book-switch')}</div>
     ${tabs('type', types, s.type)}
     <div class="fields">
-      ${button('units', i('layers', 18) + `<span>${rangeLabel(s.units)}</span>` + i('chevron-down', 16), 'field', 'aria-label="出題範囲 ' + rangeLabel(s.units) + '"')}
+      ${button('units', i('layers', 18) + `<span>${rangeLabel(s.units, book.units)}</span>` + i('chevron-down', 16), 'field', 'aria-label="出題範囲 ' + rangeLabel(s.units, book.units) + '"')}
       ${button('mode', i('sliders-horizontal', 18) + `<span>${s.mode === 'all' ? '学習状況' : modes[s.mode]}</span>` + i('chevron-down', 16), 'field', 'aria-label="学習状況 ' + modes[s.mode] + '"')}
     </div>
     ${slider('count', s.count, '問題数')}
@@ -221,26 +228,11 @@ export function library(o) {
   return `<div class="pagehead row"><h1>問題帳</h1>${button('cards', i('square-stack', 18) + '暗記カード', 'secondary')}</div>
     <section class="panel catalog">
       <label class="search">${i('search')}<input type="search" id="search" aria-label="問題を検索" value="${esc(o.search)}" placeholder="英語・日本語・番号で検索"></label>
-      <div class="filters">${[
-        ['kind', types],
-        ['scope', { ...modes, all: '学習状況', learning: '学習中' }],
-        [
-          'unit',
-          Object.fromEntries([
-            ['all', '全Unit'],
-            ...o.book.units.map((x) => ['u' + x.unit, 'Unit ' + x.unit]),
-          ]),
-        ],
-      ]
-        .map(
-          ([key, values]) =>
-            `<select id="${key}" aria-label="${{ kind: '種類', scope: '学習状況', unit: '範囲' }[key]}">${Object.entries(
-              values,
-            )
-              .map(([v, label]) => `<option value="${v}" ${o[key] === v ? 'selected' : ''}>${label}</option>`)
-              .join('')}</select>`,
-        )
-        .join('')}</div>
+      <div class="filters">
+      ${button('kind', '<span>' + types[o.kind] + '</span>' + i('chevron-down', 14), 'filter-button', 'aria-label="種類 ' + types[o.kind] + '"')}
+      ${button('scope', '<span>' + (o.scope === 'all' ? '学習状況' : modes[o.scope] || labels[o.scope]) + '</span>' + i('chevron-down', 14), 'filter-button')}
+      ${button('units', '<span>' + rangeLabel(o.libraryUnits, o.book.units) + '</span>' + i('chevron-down', 14), 'filter-button')}
+      </div>
       <div id="items">${list(o)}</div>
     </section>`;
 }
@@ -249,7 +241,7 @@ export function searchItems(o) {
   return poolOf(o, {
     type: o.kind,
     mode: o.scope,
-    units: o.unit === 'all' ? [] : [Number(o.unit.slice(1))],
+    units: o.libraryUnits,
   }).filter(
     (x) =>
       !query ||
@@ -261,7 +253,7 @@ export function searchItems(o) {
 export function list(o) {
   const filtered = searchItems(o);
   return (
-    `<div class="sub row">${fmt(filtered.length)} 件${o.search || o.scope !== 'all' || o.kind !== 'all' || o.unit !== 'all' ? button('clear', '絞り込み解除', 'textbtn') : ''}</div>` +
+    `<div class="sub row">${fmt(filtered.length)} 件${o.search || o.scope !== 'all' || o.kind !== 'all' || o.libraryUnits.length > 0 ? button('clear', '絞り込み解除', 'textbtn') : ''}</div>` +
     filtered
       .slice(0, o.limit)
       .map((x) => {
@@ -296,7 +288,7 @@ export function statsView(o) {
       );
     })
     .join('');
-  return `<div class="pagehead row"><h1>学習記録</h1>${button('books', i('book-marked', 17) + (o.id === 'starter' ? 'スターター' : 'マイ教材') + i('chevron-down', 15), 'textbtn')}</div>
+  return `<div class="pagehead row"><h1>学習記録</h1>${button('books', i('book-marked', 17) + bookName(o) + i('chevron-down', 15), 'textbtn')}</div>
     <div class="grid"><div class="stack">
     <section class="panel chart"><div class="row"><h2>解答数</h2>${tabs('period', { 7: '7日', 30: '30日' }, String(o.period))}</div>
       <div class="bars days${o.period}">${chart}</div><div class="facts">${fact('今日の解答', fmt(tally.n) + '問')}${fact('今日の正答率', pct(tally.correct, tally.n))}${fact('連続学習', streak + '日')}</div>

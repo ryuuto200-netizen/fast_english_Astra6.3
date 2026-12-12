@@ -1,8 +1,12 @@
-const CACHE = 'astra-english-shell-1';
+const CACHE = 'astra-english-shell-2';
 const files = [
   './',
   './index.html',
   './app.css',
+  './menus.css',
+  './js/course.js',
+  './js/panels.js',
+  './js/ranges.js',
   './manifest.webmanifest',
   './js/main.js',
   './js/icons.js',
@@ -21,6 +25,7 @@ self.addEventListener('install', (event) =>
     (async () => {
       const cache = await caches.open(CACHE);
       await cache.addAll(files.map((url) => new Request(url, { cache: 'reload' })));
+      await self.skipWaiting();
     })(),
   ),
 );

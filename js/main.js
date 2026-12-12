@@ -1,3 +1,16 @@
+import { course, courseId, linkSynonyms } from './course.js';
+import {
+  panel,
+  books,
+  settings,
+  appearance,
+  units,
+  filterMenu,
+  editUnits,
+  searchUnits,
+  selectedUnits,
+  unitView,
+} from './panels.js';
 import { starter } from './starter.js';
 import {
   parseBook,
@@ -12,19 +25,17 @@ import {
   modes,
 } from './engine.js';
 import { init, read, write } from './storage.js';
-import { icon as i } from './icons.js';
 import * as ui from './ui.js';
-const { esc, button: btn, ico, fmt } = ui;
+const { esc, button: btn, fmt } = ui;
 const $ = (q) => document.querySelector(q);
 const app = $('#app'),
   dialog = $('#sheet'),
   notice = $('#notice');
-const blankSearch = () => ({ scope: 'all', kind: 'all', search: '', unit: 'all', limit: 40 });
+const blankSearch = () => ({ scope: 'all', kind: 'all', search: '', libraryUnits: [], limit: 40 });
 const o = { ...blankSearch(), period: 7, view: 'home', catalog: [], prefs: { goal: 20, theme: 'system' } };
 let messageTimer,
   working = false,
   importing = '',
-  pendingUnits,
   confirmAction,
   clockStart = null;
 function toast(text) {
@@ -53,8 +64,10 @@ function theme() {
   $('meta[name="theme-color"]').content = dark ? '#0f1729' : '#f5f8fd';
 }
 async function activate(id) {
-  const raw = id === 'starter' ? starter : await read('book:' + id);
+  const custom = id === 'starter' ? null : await read('book:' + id);
+  const raw = id === 'starter' ? starter : custom || (id === courseId ? course : null);
   const book = prepare(parseBook(raw));
+  if (id === courseId) linkSynonyms(book);
   const data = (await read('study:' + id)) || fresh();
   Object.assign(o, { id, book, data }, blankSearch());
   recalc();
@@ -127,11 +140,8 @@ function close() {
   confirmAction = null;
 }
 function sheet(title, body, foot = '') {
-  dialog.innerHTML = `<div class="row sheethead"><h2 id="sheet-title">${title}</h2>${ico('close', 'x', '閉じる')}</div>
-    <div class="sheetbody">${body}</div><div role="status" class="message"></div>${foot ? '<div class="sheetfoot">' + foot + '</div>' : ''}`;
-  if (!dialog.open) dialog.showModal();
+  panel(title, body, foot);
   if (dialog.querySelector('#target')) counter($('#target'), o.prefs.goal);
-  dialog.scrollTop = 0;
 }
 function confirm(title, text, label, action) {
   confirmAction = action;
@@ -139,86 +149,6 @@ function confirm(title, text, label, action) {
     title,
     '<p>' + text + '</p>',
     btn('close', 'キャンセル', 'secondary') + btn('confirm', label, 'primary'),
-  );
-}
-function row(action, ic, title, info = '', val = '') {
-  return btn(
-    action,
-    i(ic) + `<span>${title}${info ? '<small>' + info + '</small>' : ''}</span>` + i('chevron-right', 17),
-    'menurow',
-    `data-val="${esc(val)}"`,
-  );
-}
-function books() {
-  sheet(
-    '教材を選ぶ',
-    `<p class="sub">教材ごとに記録を保存します。</p>` +
-      [...o.catalog, { id: 'starter', name: 'スターター · 100問' }]
-        .map(({ id, name }) =>
-          row(
-            'choose',
-            id === o.id ? 'circle-check' : 'book-open',
-            esc(name),
-            id === o.id ? '使用中' : '',
-            id,
-          ),
-        )
-        .join('') +
-      '<p class="sub">読み込んだ教材はこのブラウザに保存されます。</p>',
-    btn('import', i('upload') + '教材JSONを追加', 'primary wide'),
-  );
-}
-function settings() {
-  sheet(
-    '設定',
-    `<h3 class="section-label">外観</h3>${ui.tabs('theme', { system: '自動', light: 'ライト', dark: 'ダーク' }, o.prefs.theme)}
-    <h3 class="section-label">練習</h3>` +
-      row('goal', 'target', '1日の目標　' + o.prefs.goal + '問') +
-      row(
-        'books',
-        'book-open',
-        '教材の選択・追加',
-        esc(o.catalog.find((x) => x.id === o.id)?.name || 'スターター'),
-      ) +
-      row('about', 'circle-help', '復習のしくみ') +
-      '<h3 class="section-label">この教材の記録</h3>' +
-      row('backup', 'download', '記録を書き出す') +
-      row('restore', 'upload', '記録を復元する') +
-      '<p class="sub">学習記録はこのブラウザに保存されます。別の端末に移すときは、同じ教材を追加してから記録を復元してください。</p>',
-  );
-}
-function units() {
-  pendingUnits = new Set(
-    o.data.settings.units.length ? o.data.settings.units : o.book.units.map((u) => u.unit),
-  );
-  sheet(
-    '出題範囲',
-    `<div class="row checks">${btn('unit-all', '全選択', 'textbtn')}${btn('unit-none', 'すべて解除', 'textbtn')}</div>
-    <div class="checklist">${o.book.units.map(({ unit, title }) => `<label><input type="checkbox" value="${unit}" ${pendingUnits.has(unit) ? 'checked' : ''}><b>Unit ${unit}</b><span>${esc(title)}</span></label>`).join('')}</div>`,
-    btn('use-units', '決定', 'primary wide'),
-  );
-  unitCount();
-}
-function unitCount() {
-  const use = dialog.querySelector('[data-act="use-units"]');
-  const count = pendingUnits.size ? ui.poolOf(o, { ...o.data.settings, units: [...pendingUnits] }).length : 0;
-  use.disabled = !pendingUnits.size;
-  use.textContent = use.disabled ? 'Unitを選択してください' : '決定　·　対象 ' + fmt(count) + '問';
-}
-function mode() {
-  sheet(
-    '学習状況',
-    Object.entries(modes)
-      .map(([key, title]) => {
-        const size = ui.poolOf(o, { ...o.data.settings, mode: key }).length;
-        return btn(
-          'use-mode',
-          `<span>${title}</span><small>${fmt(size)}問</small>${i(o.data.settings.mode === key ? 'circle-check' : 'chevron-right', 18)}`,
-          'menurow',
-          `data-val="${key}"`,
-        );
-      })
-      .join(''),
   );
 }
 function counter(input, n) {
@@ -434,32 +364,50 @@ async function handle(b) {
       render();
       break;
     case 'mode':
-      mode();
+    case 'kind':
+    case 'scope':
+      filterMenu(o, b, act);
       break;
-    case 'use-mode':
+    case 'choose-mode':
       s.mode = val;
       close();
       save();
       render();
       break;
-    case 'units':
-      units();
-      break;
-    case 'unit-all':
-    case 'unit-none':
-      pendingUnits.clear();
-      dialog.querySelectorAll('.checklist input').forEach((el) => {
-        el.checked = act === 'unit-all';
-        if (el.checked) pendingUnits.add(+el.value);
-      });
-      unitCount();
-      break;
-    case 'use-units':
-      s.units = pendingUnits.size === o.book.units.length ? [] : [...pendingUnits];
+    case 'choose-kind':
+    case 'choose-scope':
+      o[act.slice(7)] = val;
+      o.limit = 40;
       close();
-      save();
       render();
       break;
+    case 'units':
+      units(o, o.prefs.unitView, b);
+      break;
+    case 'unit-toggle':
+    case 'unit-all':
+    case 'unit-view':
+    case 'unit-search':
+    case 'unit-range':
+      editUnits(act, val);
+      if (act === 'unit-view') {
+        o.prefs.unitView = unitView();
+        await write({ prefs: o.prefs });
+      }
+      break;
+    case 'use-units': {
+      const list = selectedUnits();
+      if (o.view === 'library') {
+        o.libraryUnits = list;
+        o.limit = 40;
+      } else {
+        s.units = list;
+        save();
+      }
+      close();
+      render();
+      break;
+    }
     case 'minus':
     case 'plus': {
       const inp = b.closest('.counter').querySelector('input');
@@ -543,11 +491,11 @@ async function handle(b) {
       break;
     case 'scope-list':
     case 'unit-list':
-      Object.assign(o, blankSearch(), act === 'unit-list' ? { unit: 'u' + val } : { scope: val });
+      Object.assign(o, blankSearch(), act === 'unit-list' ? { libraryUnits: [+val] } : { scope: val });
       route('library');
       break;
     case 'settings':
-      settings();
+      settings(o, b);
       break;
     case 'about':
       sheet(
@@ -555,18 +503,21 @@ async function handle(b) {
         `<div class="about"><h3 class="section-label">今日の復習</h3><p>間違いと「わからない」はすぐに復習できます。正解すると、正解した日数に応じて次回までの間隔が1日、3日、7日、14日、30日と延びます。</p><h3 class="section-label">習得の目安</h3><p>2日以上にわたって3回連続で正解すると「習得済み」です。暗記カードの「覚えた」も正解として記録します。</p><h3 class="section-label">復習の範囲</h3><p>ホームの復習では教材全体から最大100問を選びます。範囲を限定するには練習メニューの学習状況を変更してください。</p></div>`,
       );
       break;
+    case 'appearance':
+      appearance(o, b);
+      break;
     case 'theme':
       o.prefs.theme = val;
       theme();
       await write({ prefs: o.prefs });
-      settings();
+      close();
       break;
     case 'books':
-      books();
+      books(o, b);
       break;
     case 'choose':
       await activate(val);
-      await write({ active: val });
+      await write({ active: val, fullCourseOffered: true });
       route('home');
       break;
     case 'backup':
@@ -600,6 +551,7 @@ dialog.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.type === 'range') counter(el, Number(el.value));
+  if (el.id === 'unit-query') searchUnits(el.value);
   if (el.id === 'search') {
     o.search = el.value;
     refreshList(true);
@@ -608,15 +560,6 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target;
   if (el.id === 'count') save();
-  if (['kind', 'scope', 'unit'].includes(el.id)) {
-    o[el.id] = el.value;
-    refreshList(true);
-  }
-  if (el.type === 'checkbox') {
-    if (el.checked) pendingUnits.add(+el.value);
-    else pendingUnits.delete(+el.value);
-    unitCount();
-  }
   if (el.id === 'upload' && el.files[0] && !working) {
     working = true;
     try {
@@ -667,7 +610,15 @@ async function boot() {
   o.catalog = (await read('catalog')) || [];
   Object.assign(o.prefs, await read('prefs'));
   theme();
-  await activate((await read('active')) || 'starter');
+  const active = await read('active');
+  let id = active || courseId;
+  // Existing starters keep their records and unfinished practice on the starter shelf.
+  // Respect an explicit course switch, custom books, and deep links to a live session.
+  if (!(await read('fullCourseOffered')) && !['#quiz', '#result'].includes(location.hash)) {
+    if (id === 'starter') id = courseId;
+    await write({ active: id, fullCourseOffered: true });
+  }
+  await activate(id);
   route(location.hash.slice(1) || 'home', true);
   if (msg) toast(msg);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

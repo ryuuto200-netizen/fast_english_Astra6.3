@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Astraを開いています</title>
+    <style>
+      body {
+        display: grid;
+        place-content: center;
+        min-height: 90vh;
+        text-align: center;
+        font:
+          16px system-ui,
+          sans-serif;
+      }
+      img {
+        margin: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <img src="./assets/mark.svg" width="48" height="48" alt="" />
+    <p>Astraを開いています…</p>
+    <a href="./">ホームへ</a>
+    <script>
+      // The 100-question shell serves even cache-busted home URLs from its old cache.
+      // Give it a chance to update before going to the home page.
+      const home = () => location.replace('./');
+      async function openCourse() {
+        const sw = navigator.serviceWorker;
+        if (!sw?.controller || !(await caches.has('astra-english-shell-1'))) return home();
+        const registration = await sw.getRegistration('./');
+        if (!registration) return home();
+        sw.addEventListener('controllerchange', home, { once: true });
+        if (!(await caches.has('astra-english-shell-1'))) return home();
+        setTimeout(home, 12000);
+        await registration.update();
+      }
+      openCourse().catch(home);
+    </script>
+  </body>
+</html>
