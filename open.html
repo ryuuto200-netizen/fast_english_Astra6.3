@@ -28,13 +28,15 @@
       // The 100-question shell serves even cache-busted home URLs from its old cache.
       // Give it a chance to update before going to the home page.
       const home = () => location.replace('./');
+      const oldShell = async () =>
+        (await caches.keys()).some((key) => /^astra-english-shell-[12]$/.test(key));
       async function openCourse() {
         const sw = navigator.serviceWorker;
-        if (!sw?.controller || !(await caches.has('astra-english-shell-1'))) return home();
+        if (!sw?.controller || !(await oldShell())) return home();
         const registration = await sw.getRegistration('./');
         if (!registration) return home();
         sw.addEventListener('controllerchange', home, { once: true });
-        if (!(await caches.has('astra-english-shell-1'))) return home();
+        if (!(await oldShell())) return home();
         setTimeout(home, 12000);
         await registration.update();
       }

@@ -1,3 +1,12 @@
+import {
+  practicePlan,
+  strategies,
+  scoped,
+  unitProgress,
+  dailyPlan,
+  initialAnswers,
+  difficulty,
+} from './study.js';
 import { rangeLabel } from './ranges.js';
 import { courseId } from './course.js';
 import { icon as i } from './icons.js';
@@ -20,9 +29,20 @@ export const mark = (id, o) =>
 export const speak = (id) =>
   `<button class="iconbtn sound" aria-label="発音を聞く" data-act="speak" data-id="${esc(id)}">${i('volume-2', 21)}</button>`;
 export function button(action, contents, cls = '', attrs = '') {
-  const popup = ['mode', 'kind', 'scope', 'units', 'settings', 'books', 'goal', 'detail', 'about'].includes(
-    action,
-  )
+  const popup = [
+    'mode',
+    'kind',
+    'scope',
+    'units',
+    'settings',
+    'books',
+    'goal',
+    'detail',
+    'about',
+    'strategy',
+    'presets',
+    'schedule',
+  ].includes(action)
     ? 'aria-haspopup="dialog"'
     : '';
   return `<button ${popup} data-act="${action}" class="${cls}" ${attrs}>${contents}</button>`;
@@ -77,30 +97,74 @@ export function slider(id, value, label) {
 export function startText(n, count) {
   return n ? `${Math.min(count, n)}問でスタート ${i('arrow-right', 21)}` : '出題できる問題がありません';
 }
+export function presets(o) {
+  const { settings: s, previousUnits, presets } = o.data;
+  const row = (
+    units,
+    name,
+    index,
+  ) => `<div class="preset-row">${button('load-preset', `<span>${esc(name)}<small>${rangeLabel(units, o.book.units)}</small></span>`, '', `data-val="${index}"`)}
+ ${index === 'prev' ? i('rotate-ccw', 18) : button('delete-preset', i('x', 17), 'iconbtn', `data-val="${index}" aria-label="${esc(name)}を削除"`)}</div>`;
+  return `<label for="preset-name">${rangeLabel(s.units, o.book.units)} を保存</label>
+ <div class="preset-entry"><input id="preset-name" maxlength="32" placeholder="例　期末テスト" autocomplete="off">${button('save-preset', '保存', 'primary')}</div>
+ ${previousUnits ? row(previousUnits, '前回の範囲', 'prev') : ''}
+ ${presets.map((p, k) => row(p.units, p.name, k)).join('')}`;
+}
+export function examForm(o) {
+  const today = new Date(o.stats.today * 86400000).toISOString().slice(0, 10);
+  return `<label for="exam-date">テストを受ける日</label><input type="date" id="exam-date" min="${today}" value="${esc(o.data.examDate || '')}" required>
+ <p class="sub">選択中のUnitと教材の種類に合わせて、未習得の問題を前日までに一度ずつ解く目安を表示します。</p>`;
+}
+function examRow(o) {
+  const plan = dailyPlan(o);
+  const hint = !plan
+    ? '日付を設定'
+    : plan.days < 0
+      ? '日付を更新'
+      : plan.days === 0
+        ? '今日がテスト'
+        : `あと${plan.days}日`;
+  const guide =
+    plan && plan.days >= 0
+      ? `<small>未習得 ${fmt(plan.remaining)}問　${plan.remaining ? '1日 ' + fmt(plan.target) + '問が目安' : '全問習得済み'}</small>`
+      : '';
+  return button(
+    'schedule',
+    `<span class="tile mint">${i('target', 21)}</span><strong>テスト日${guide}</strong><span class="date-hint">${hint}</span>${i('chevron-right', 18)}`,
+    'review-row',
+  );
+}
 export function home(o) {
   const {
     book,
     data: { settings: s, quiz: q },
     stats,
   } = o;
-  const count = poolOf(o).length,
-    due = subset(o, 'due').length;
+  const plan = practicePlan(o),
+    count = plan.available.length,
+    due = scoped(o, 'due').length;
+  const [title, , icon] = strategies[plan.strategy];
+  const hint = plan.strategy === 'lap' ? `${plan.round}周目 · 残り${fmt(count)}問` : `対象 ${fmt(count)}問`;
   const resume = q && !q.finished;
   const featured = book.items[(stats.today + 9) % book.items.length];
   const controls = `<section class="panel practice">
-    <div class="row heading"><h2>練習メニュー</h2>
+    <div class="row heading"><h2>練習</h2>
       ${button('books', i('book-marked', 16) + bookName(o) + i('chevron-down', 15), 'book-switch')}</div>
     ${tabs('type', types, s.type)}
     <div class="fields">
       ${button('units', i('layers', 18) + `<span>${rangeLabel(s.units, book.units)}</span>` + i('chevron-down', 16), 'field', 'aria-label="出題範囲 ' + rangeLabel(s.units, book.units) + '"')}
       ${button('mode', i('sliders-horizontal', 18) + `<span>${s.mode === 'all' ? '学習状況' : modes[s.mode]}</span>` + i('chevron-down', 16), 'field', 'aria-label="学習状況 ' + modes[s.mode] + '"')}
     </div>
+    <div class="row method">
+    ${button('strategy', i(icon, 17) + title + i('chevron-down', 14), 'strategy')}
+    <span class="sub">${hint}</span></div>
     ${slider('count', s.count, '問題数')}
     <div class="launch">
       <p id="limit" class="sub" ${count >= s.count ? 'hidden' : ''}>${count ? '対象の' + count + '問を出題します' : '絞り込みを変更してください'}</p>
       ${button('start', startText(count, s.count), 'primary wide', count ? '' : 'disabled')}
     </div>
-    <div class="footline"><span>${i('shuffle', 15)}ランダム出題</span><span>${i('infinity', 17)}時間制限なし</span></div>
+    <div class="footline">${button('presets', i('book-marked', 16) + '範囲を保存・呼び出す', 'textbtn')}
+      ${o.data.previousUnits ? button('load-preset', i('rotate-ccw', 15) + '前回の範囲', 'textbtn', 'data-val="prev"') : `<span>${i('infinity', 16)}時間制限なし</span>`}</div>
   </section>`;
   const row = (act, icon, title, n, cls) =>
     button(
@@ -108,9 +172,10 @@ export function home(o) {
       `<span class="tile ${cls}">${i(icon, 21)}</span><strong>${title}</strong><span class="num">${fmt(n)}<small> 問</small></span>${i('chevron-right', 18)}`,
       'review-row',
     );
-  const review = `<section class="panel quick"><div class="row"><h2>復習する</h2>${ico('about', 'circle-help', '復習のしくみ')}</div>
+  const review = `<section class="panel quick"><div class="row"><h2>復習と計画</h2><small class="sub">${rangeLabel(s.units, book.units)}</small>${ico('about', 'circle-help', '復習のしくみ')}</div>
     ${row('due', 'rotate-ccw', '今日の復習', due, 'orange')}
-    ${row('favorite', 'bookmark', 'お気に入り', o.data.favorites.length, 'violet')}
+    ${row('favorite', 'bookmark', 'お気に入り', scoped(o, 'favorite').length, 'violet')}
+    ${examRow(o)}
   </section>`;
   const phrase = `<section class="panel phrase"><div class="row"><h2>${i('sparkles', 18)}今日のフレーズ</h2>${mark(featured.id, o)}</div>
     <div class="line"><h3 lang="en">${esc(featured.english)}</h3>${speak(featured.id)}</div>
@@ -169,15 +234,16 @@ export function quiz(o) {
       <div class="meter"><div style="width:${(q.responses.length / q.questions.length) * 100}%"></div></div>
     </div>
     <div class="panel prompt ${card ? 'flash' : ''}">
-      <div class="row">${meta(x)}${mark(x.id, o)}</div>
-      <h1 lang="en" class="${x.english.length > 30 ? 'long' : ''}">${esc(x.english)}</h1>${speak(x.id)}
+      <div class="row">${meta(x)}${item.again ? '<small class="redo">解き直し</small>' : ''}<div class="line">${speak(x.id)}${mark(x.id, o)}</div></div>
+      <h1 lang="en" class="${x.english.length > 30 ? 'long' : ''}">${esc(x.english)}</h1>
       ${canSee ? `<div class="answer-back"><h3>${esc(x.japanese)}</h3>${notes(x)}</div>` : ''}
     </div>
     ${card ? '' : `<div class="answers">${options}</div>`}
     ${
       r
         ? `<div class="feedback ${ok ? 'yes' : 'no'}"><div role="status"><h2>${i(ok ? 'circle-check' : 'rotate-ccw')}${ok ? '正解！' : r.outcome === 'skip' ? '覚えておこう' : 'もう一度復習しよう'}</h2></div>
-      ${card ? '' : `<b>${esc(x.japanese)}</b>${other && !ok ? `<p>選んだ訳は <strong lang="en">${esc(other.english)}</strong> の意味です。</p>` : ''}${notes(x)}`}</div>`
+      ${card ? '' : `<b>${esc(x.japanese)}</b>${other && !ok ? `<p>選んだ訳は <strong lang="en">${esc(other.english)}</strong> の意味です。</p>` : ''}${notes(x)}`}
+       ${r.gap != null ? `<p>${r.gap ? 'あと' + r.gap + '問解いたら' : '次に'}もう一度出題します。</p>` : ''}</div>`
         : ''
     }
     <div class="actions">${
@@ -197,20 +263,27 @@ export function result(o) {
     book,
     data: { quiz: q },
   } = o;
-  const right = q.responses.filter((a) => a.outcome === 'correct').length,
-    total = q.questions.length;
-  const ms = q.responses.reduce((s, a) => s + a.ms, 0);
+  const first = initialAnswers(q),
+    right = first.filter((a) => a.outcome === 'correct').length,
+    total = first.length;
+  const ms = first.reduce((s, a) => s + a.ms, 0);
+  const extra = q.responses.filter((_, n) => q.questions[n].again);
+  const retries = extra.length
+    ? `<p class="redo-summary">解き直し　${extra.filter((a) => a.outcome === 'correct').length} / ${extra.length} 問正解</p>`
+    : '';
+  const done = q.lap?.endsRound;
   return `<section class="panel score">
-    <div class="tile orange">${i('trophy', 26)}</div><h1>練習完了！</h1>
+    <div class="tile orange">${i('trophy', 26)}</div><h1>${done ? '一周完了！' : '練習完了！'}</h1>
     <div class="score-num"><b>${right}</b> / ${total} 問正解</div>
-    <div class="facts">${fact('正答率', pct(right, total))}${fact('経過時間', clock(q.totalElapsed))}${fact('平均解答', (ms / total / 1000).toFixed(1) + '秒')}</div>
+    <div class="facts">${fact(extra.length ? '初回正答率' : '正答率', pct(right, total))}${fact('経過時間', clock(q.totalElapsed))}${fact('平均解答', (ms / total / 1000).toFixed(1) + '秒')}</div>
+    ${retries}
     ${right < total ? button('retry', i('rotate-ccw') + '間違えた' + (total - right) + '問を復習', 'primary wide') : button('newset', '新しい問題を解く' + i('arrow-right'), 'primary wide')}
     <div class="line">${button('repeat', '同じ問題を解く', 'secondary')}${button('home', 'ホームへ', 'secondary')}</div></section>
     <section class="panel log"><h2>解答の振り返り</h2>${q.responses
-      .map((a) => {
+      .map((a, k) => {
         const x = book.byId.get(a.id);
         return `<div class="word"><span class="${a.outcome === 'correct' ? 'yes' : 'no'}">${i(a.outcome === 'correct' ? 'circle-check' : a.outcome === 'wrong' ? 'circle-x' : 'circle-help')}</span>
-        <button data-act="detail" data-id="${esc(x.id)}"><b lang="en">${esc(x.english)}</b><span>${esc(x.japanese)}</span></button>${mark(x.id, o)}</div>`;
+        <button data-act="detail" data-id="${esc(x.id)}"><b lang="en">${esc(x.english)}</b><span>${q.questions[k].again ? '解き直し · ' : ''}${esc(x.japanese)}</span></button>${mark(x.id, o)}</div>`;
       })
       .join('')}</section>`;
 }
@@ -264,56 +337,121 @@ export function list(o) {
     (filtered.length > o.limit ? button('more', 'さらに表示' + i('chevron-down'), 'secondary wide') : '')
   );
 }
-export function statsView(o) {
-  const { days, today, tally, streak, records } = o.stats,
-    { attempts, sessions } = o.data;
-  const correct = attempts.filter((a) => a.outcome === 'correct').length;
-  const max = Math.max(1, ...Array.from({ length: o.period }, (_, k) => days.get(today - k)?.n || 0));
-  const chart = Array.from({ length: o.period }, (_, k) => {
+function activity({ today, days }) {
+  const start = today - 364;
+  const offset = new Date(start * 86400000).getUTCDay();
+  const cells = [],
+    months = [];
+  let active = 0;
+  for (let k = 0; k < 365; k++) {
+    const date = new Date((start + k) * 86400000);
+    const n = days.get(start + k)?.n || 0;
+    if (n) active++;
+    const label = date.getUTCMonth() + 1 + '/' + date.getUTCDate() + '　' + n + '問';
+    if (date.getUTCDate() === 1 && k < 345)
+      months.push(
+        `<span style="grid-column:${1 + Math.floor((offset + k) / 7)}">${date.getUTCMonth() + 1}月</span>`,
+      );
+    cells.push(
+      `<span role="img" aria-label="${label}" title="${label}" class="heat h${!n ? 0 : n < 10 ? 1 : n < 20 ? 2 : n < 40 ? 3 : 4}" ${!k ? 'style="grid-row:' + (offset + 1) + '"' : ''}></span>`,
+    );
+  }
+  return `<section class="panel activity"><div class="row"><h2>学習カレンダー</h2><span class="sub">過去365日</span></div>
+ <div class="months">${months.join('')}</div><div class="heatmap">${cells.join('')}</div>
+ <div class="row sub"><b>${active}日 学習</b><div class="heatkey">少 ${[0, 1, 2, 3, 4].map((n) => `<span class="heat h${n}"></span>`).join('')} 多</div></div></section>`;
+}
+function graph(o) {
+  const { days, today, tally, streak } = o.stats;
+  const seconds = o.measure === 'seconds';
+  const values = Array.from({ length: o.period }, (_, k) => {
     const d = today - o.period + k + 1,
-      n = days.get(d)?.n || 0;
-    const date = new Date(d * 86400000),
-      label = date.getUTCMonth() + 1 + '/' + date.getUTCDate();
-    return `<div class="bar ${d === today ? 'now' : ''}" aria-label="${label} ${n}問"><div><b style="height:${(n / max) * 100}%"><em>${n}</em></b></div><span>${d === today ? '今日' : label}</span></div>`;
-  }).join('');
+      record = days.get(d);
+    const n = record ? (seconds ? +(record.ms / record.n / 1000).toFixed(1) : record.n) : 0;
+    const date = new Date(d * 86400000);
+    return { n, label: d === today ? '今日' : date.getUTCMonth() + 1 + '/' + date.getUTCDate() };
+  });
+  const max = Math.max(1, ...values.map((v) => v.n));
+  const chart = values
+    .map(
+      ({ n, label }) =>
+        `<div class="bar ${label === '今日' ? 'now' : ''}" role="img" aria-label="${label} ${n}${seconds ? '秒' : '問'}"><div><b style="height:${(n / max) * 100}%"><em>${n}</em></b></div><span>${label}</span></div>`,
+    )
+    .join('');
+  return `<section class="panel chart"><div class="row"><h2>学習の推移</h2>${tabs('period', { 7: '7日', 30: '30日' }, String(o.period))}</div>
+ ${tabs('measure', { count: '解答数', seconds: '平均解答時間（秒）' }, o.measure || 'count')}
+ <div class="bars days${o.period}">${chart}</div><div class="facts">${fact('今日の解答', fmt(tally.n) + '問')}${fact('今日の正答率', pct(tally.correct, tally.n))}${fact('連続学習', streak + '日')}</div></section>`;
+}
+function rankings(o) {
+  const { records } = o.stats;
+  const progress = unitProgress(o.book.items, records);
   const units = o.book.units
-    .map((u) => {
-      const rows = o.book.items.filter((x) => x.unit === u.unit),
-        seen = rows.flatMap((x) => records.get(x.id)?.history || []);
+    .filter((u) => progress.has(u.unit))
+    .map((u) => ({ ...u, ...progress.get(u.unit) }))
+    .sort(
+      (a, b) =>
+        b.mastered / b.total - a.mastered / a.total || b.seen / b.total - a.seen / a.total || a.unit - b.unit,
+    );
+  const hard = o.book.items
+    .filter((x) => {
+      const r = records.get(x.id);
+      return r && r.correct < r.history.length;
+    })
+    .sort((a, b) => difficulty(records.get(b.id)) - difficulty(records.get(a.id)))
+    .slice(0, 20);
+  const difficulties = hard
+    .map((x, index) => {
+      const r = records.get(x.id);
       return button(
-        'unit-list',
-        `<span>Unit ${u.unit}</span><span>${esc(u.title)}</span><b>${pct(seen.filter((x) => x.outcome === 'correct').length, seen.length)}</b>${i('chevron-right', 16)}`,
-        'unit-stat',
-        `data-val="${u.unit}"`,
+        'detail',
+        `<span>${index + 1}</span><span><b lang="en">${esc(x.english)}</b><small>Unit ${x.unit} · ${r.history.length - r.correct}回ミス</small></span><b>${pct(r.correct, r.history.length)}</b>${i('chevron-right', 16)}`,
+        'rank-row',
+        `data-id="${esc(x.id)}"`,
       );
     })
     .join('');
+  const ranking = units
+    .map((u) =>
+      button(
+        'unit-list',
+        `<span>Unit ${u.unit}</span><span>${esc(u.title)}<small>習得 ${u.mastered} / ${u.total}　正答率 ${pct(u.correct, u.tries)}</small></span><b>${pct(u.mastered, u.total)}</b>${i('chevron-right', 16)}`,
+        'rank-row',
+        `data-val="${u.unit}"`,
+      ),
+    )
+    .join('');
+  return `<section class="panel ranks"><details ${hard.length && hard.length <= 5 ? 'open' : ''}><summary>苦手な問題 TOP 20</summary>${difficulties || '<p class="sub">間違えた問題がここに並びます。</p>'}</details>
+ <details><summary>Unit別の習得率</summary>${ranking}</details></section>`;
+}
+export function statsView(o) {
+  const { records, days } = o.stats;
+  const { attempts, sessions } = o.data;
+  const correct = attempts.filter((a) => a.outcome === 'correct').length;
+  const first = [...records.values()].filter((r) => r.history[0].outcome === 'correct').length;
+  const mastered = subset(o, 'mastered').length;
   return `<div class="pagehead row"><h1>学習記録</h1>${button('books', i('book-marked', 17) + bookName(o) + i('chevron-down', 15), 'textbtn')}</div>
-    <div class="grid"><div class="stack">
-    <section class="panel chart"><div class="row"><h2>解答数</h2>${tabs('period', { 7: '7日', 30: '30日' }, String(o.period))}</div>
-      <div class="bars days${o.period}">${chart}</div><div class="facts">${fact('今日の解答', fmt(tally.n) + '問')}${fact('今日の正答率', pct(tally.correct, tally.n))}${fact('連続学習', streak + '日')}</div>
-    </section>
-    <section class="panel"><h2>これまでの学習</h2>
-      <div class="facts">${fact('総解答数', fmt(attempts.length) + '問')}${fact('正答率', pct(correct, attempts.length))}${fact('学習した日', days.size + '日')}</div>
-      <div class="row sub"><strong>学習した問題</strong><b>${fmt(records.size)} / ${fmt(o.book.items.length)}</b></div>
-      <div class="meter"><div style="width:${(records.size / o.book.items.length) * 100}%"></div></div>
-      <div class="breakdown">${Object.entries(labels)
-        .map(([key, label]) =>
-          button('scope-list', label + ' ' + fmt(subset(o, key).length), 'badge ' + key, `data-val="${key}"`),
-        )
-        .join('')}</div></section></div>
-    <div class="stack">
-    <section class="panel past"><h2>練習の履歴</h2>${
-      sessions.length
-        ? sessions
-            .slice(-30)
-            .reverse()
-            .map(
-              (s) =>
-                `<div class="row history"><time>${new Date(s.time).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time><b>${s.correct}/${s.total}問</b><span>${clock(s.ms)}</span></div>`,
-            )
-            .join('')
-        : '<p class="sub">練習を完了すると、ここに結果が残ります。</p>'
-    }</section>
-    <section class="panel units"><details><summary>Unit別の正答率</summary>${units}</details></section></div></div>`;
+ <div class="grid"><div class="stack">
+ <section class="panel mastery"><div class="row"><h2>習得状況</h2><b>${pct(mastered, o.book.items.length)}</b></div>
+ <div class="master-n"><b>${fmt(mastered)}</b> / ${fmt(o.book.items.length)} 問習得</div>
+ <div class="meter"><div style="width:${(mastered / o.book.items.length) * 100}%"></div></div>
+ <div class="breakdown">${Object.entries(labels)
+   .map(([key, label]) =>
+     button('scope-list', label + ' ' + fmt(subset(o, key).length), 'badge ' + key, `data-val="${key}"`),
+   )
+   .join('')}</div>
+ <div class="facts">${fact('初見正答率', pct(first, records.size))}${fact('復習正答率', pct(correct - first, attempts.length - records.size))}${fact('全体正答率', pct(correct, attempts.length))}</div>
+ <p class="sub">学習済み ${fmt(records.size)}問　総解答 ${fmt(attempts.length)}回　${days.size}日間</p></section>
+ ${graph(o)}</div>
+ <div class="stack">${activity(o.stats)}${rankings(o)}
+ <section class="panel past"><h2>練習の履歴</h2>${
+   sessions.length
+     ? sessions
+         .slice(-30)
+         .reverse()
+         .map(
+           (s) =>
+             `<div class="row history"><time>${new Date(s.time).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time><b>${s.correct}/${s.total}問</b><span>${clock(s.ms)}</span></div>`,
+         )
+         .join('')
+     : '<p class="sub">練習を完了すると、ここに結果が残ります。</p>'
+ }</section></div></div>`;
 }

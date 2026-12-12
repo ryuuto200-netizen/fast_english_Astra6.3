@@ -759,12 +759,12 @@ const terms=[
 ["i553",45,"put on airs","気取る"],
 ["i554",45,"all 〔just〕 the same","それでもやはり"],
 ["i555",45,"rule out ～","～を除外する"],
-["i556",45,"take after ～","～を追跡する；（人が）～に[見切れ]いる"],
+["i556",45,"take after ～","～を追跡する；（人が）～に似ている"],
 ["i557",45,"be reluctant to *do*","…したがらない"],
 ["i558",45,"exchange A for B","AをBと交換する"],
-["g129",45,"look ～ in the eye 〔face〕","～の目〔顔〕をまっすぐ見る[見切れ]を直視する"],
+["g129",45,"look ～ in the eye 〔face〕","～の目〔顔〕をまっすぐ見る；～を直視する"],
 ["g130",45,"the time (～) when ...","…する時"],
-["g131",45,"A is no less ～ than B is (...)","Bが…であるのと同様にAは～[見切れ]ある；AはBに劣らず～である"],
+["g131",45,"A is no less ～ than B is (...)","Bが…であるのと同様にAは～である；AはBに劣らず～である"],
 ["i559",46,"lay off ～","～を（一時）解雇する"],
 ["i560",46,"on second thought(s)","考え直して；やっぱり"],
 ["i561",46,"kind 〔sort〕 of","いくぶん；ちょっと"],
@@ -890,7 +890,7 @@ const terms=[
 ["g156",54,"upon 〔on〕＋名詞","…すると（すぐ）"],
 ["g157",54,"will be …ing","…しているだろう（未来進行形）"],
 ["g158",54,"hardly ～ when 〔before〕 ...","～するとすぐ…する"],
-["g159",54,"as 〔so〕 long as ...","…する限り；…でさえあ[判読不能]"],
+["g159",54,"as 〔so〕 long as ...","…する限り；…でさえあれば"],
 ["i657",55,"for want 〔lack〕 of ～","～の不足のため；～がないので"],
 ["i658",55,"be apt to do","…しがちだ、…する傾向にある"],
 ["i659",55,"go bankrupt","破産する"],
@@ -1002,8 +1002,8 @@ const terms=[
 ["i745",63,"once (and) for all","これを最後に；きっぱりと"],
 ["g180",63,"if any","たとえあるにせよ；もしあれば"],
 ["g181",63,"may well do","…するのも当然だ"],
-["g182",63,"most 〔one；all；some〕 of wh-","～のほとんど〔1つ；すべて；[見切れ]くつか〕"],
-["g183",63,"it is ～ wh- …","…かは～だ（疑問詞を導く形[見切れ]主語のIt）"],
+["g182",63,"most 〔one；all；some〕 of wh-","～のほとんど〔1つ；すべて；いくつか〕"],
+["g183",63,"it is ～ wh- …","…かは～だ（疑問詞を導く形式主語のIt）"],
 ["i746",64,"early on","早い段階で；初期に"],
 ["i747",64,"in short","要するに"],
 ["i748",64,"translate A into B","AをBに翻訳する"],
@@ -1173,4 +1173,16 @@ export function linkSynonyms(book){
     book.rows.get(a).aliases.add('pair:'+a+':'+b);
     book.rows.get(b).aliases.add('pair:'+a+':'+b);
   }
+}
+
+// Keep the original storage key so existing sessions and backups stay on this shelf.
+export const correctedDigest='0eb4cbcf57541398fdafc251bfe28ca7cab69d73e31da576277821870c97b630';
+export function reconcileCourse(raw){
+ const answers = new Map(course.items.map(x=>[x.id,x.japanese]));
+ const refs={g130:'→ p.65 関係副詞③',g131:'→ p.83 比較②k',g158:'→ p.87 否定⑧',g159:'→ p.79 接続詞⑧',g181:'→ p.76 助動詞⑥',g182:'→ p.62 関係代名詞③',g183:'→ p.60 it③'};
+ for(const x of raw.items){
+   if(answers.has(x.id))x.japanese=answers.get(x.id);
+   if(refs[x.id]&&/見切れ|判読不能/.test(x.reference))x.reference=refs[x.id];
+ }
+ return raw;
 }

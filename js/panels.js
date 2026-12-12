@@ -1,3 +1,4 @@
+import { strategies, unitProgress } from './study.js';
 import { icon as i } from './icons.js';
 import { types, modes, folded } from './engine.js';
 import { button as btn, ico, esc, fmt, searchItems, poolOf } from './ui.js';
@@ -143,6 +144,19 @@ export function filterMenu(o, b, which) {
   menu(b, which === 'kind' ? '種類' : '学習状況', rows, 'filters-pop');
 }
 
+export function strategyMenu(o, b) {
+  const active = o.data.settings.strategy || 'lap';
+  menu(
+    b,
+    '出題モード',
+    Object.entries(strategies)
+      .map(([val, [label, hint, icon]]) =>
+        option('choose-strategy', label, { val, active: val === active, icon, hint }),
+      )
+      .join(''),
+    'strategy-menu',
+  );
+}
 export function books(o, b) {
   const all = [
     { id: courseId, name: '英熟語・英文法', info: 'Unit 1〜74  ·  1,084問' },
@@ -200,7 +214,17 @@ export function units(o, view = 'grid', trigger) {
     : poolOf(o, { ...o.data.settings, units: [] });
   const counts = new Map();
   for (const x of pool) counts.set(x.unit, (counts.get(x.unit) || 0) + 1);
-  picker = { rows, selection, library, view, counts, range: false, last: null, query: '' };
+  picker = {
+    progress: unitProgress(o.book.items, o.stats.records),
+    rows,
+    selection,
+    library,
+    view,
+    counts,
+    range: false,
+    last: null,
+    query: '',
+  };
   const gridButton = btn('unit-view', i('layout-grid', 19), '', 'data-val="grid" aria-label="番号で表示"');
   const listButton = btn('unit-view', i('list', 20), '', 'data-val="list" aria-label="タイトルで表示"');
   show(
@@ -213,6 +237,7 @@ export function units(o, view = 'grid', trigger) {
       ${ico('unit-search', 'search', 'Unitを検索')}
     </div>
     <label class="unit-search" hidden>${i('search', 18)}<input type="search" id="unit-query" aria-label="Unitを検索" placeholder="番号・タイトルで検索" autocomplete="off"></label>
+    <div class="legend"><span data-state="new">未学習</span><span data-state="learning">学習中</span><span data-state="review">要復習</span><span data-state="mastered">習得済み</span></div>
     <div class="unit-body"></div>
     <div class="unit-bottom"><div role="status" id="unit-summary"></div>${btn('use-units', '決定', 'primary')}</div>
     <div class="message" role="status"></div>`,
@@ -221,6 +246,7 @@ export function units(o, view = 'grid', trigger) {
   );
   dialog.classList.toggle('many-units', rows.length > 35);
   drawUnits();
+  enableSwipe(find('.unit-body'));
   place();
 }
 function drawUnits() {
@@ -239,11 +265,20 @@ function drawUnits() {
   box.innerHTML =
     visible
       .map(({ unit, title }) => {
-        const label = list ? '' : `aria-label="Unit ${unit} ${esc(title)} ${counts.get(unit) || 0}問"`;
+        const u = picker.progress.get(unit) || { mastered: 0, total: 0, state: 'new' };
+        const progress = '習得 ' + u.mastered + '/' + u.total;
+        const label = list
+          ? ''
+          : `aria-label="Unit ${unit} ${esc(title)} ${counts.get(unit) || 0}問 ${progress}"`;
         const text = list
-          ? `<span class="unit-num">${unit}</span> <span>${esc(title)}</span> <small>${counts.get(unit) || 0}問</small>`
+          ? `<span class="unit-num">${unit}</span> <span>${esc(title)}</span> <small>${counts.get(unit) || 0}問<br>${progress}</small>`
           : unit;
-        return btn('unit-toggle', text, 'unit-cell', `data-val="${unit}" title="${esc(title)}" ${label}`);
+        return btn(
+          'unit-toggle',
+          text,
+          'unit-cell',
+          `data-state="${u.state}" data-val="${unit}" title="${esc(title)} · ${progress}" ${label}`,
+        );
       })
       .join('') || '<p class="sub">該当するUnitがありません。</p>';
   box.scrollTop = 0;
@@ -271,11 +306,20 @@ function paintUnits() {
   }
   const n = (all ? rows.map((u) => u.unit) : current).reduce((sum, num) => sum + (counts.get(num) || 0), 0);
   const label = all ? '全' + rows.length + ' Unit' : 'Unit ' + spanText(current);
-  const title = last && s.selected.has(last) ? rows.find((x) => x.unit === last)?.title : '';
+  const single = current.length === 1 && picker.progress.get(current[0]);
+  const title = single ? `習得 ${single.mastered}/${single.total}問` : '';
   const heading = range ? (start === null ? '最初の番号を選択' : 'Unit ' + start + ' からどこまで？') : label;
   const info = range
     ? '開始と終了の2か所をタップ'
-    : fmt(n) + '問' + (title ? ' ・ ' + title : all ? ' ・ 番号をタップして選択' : '');
+    : fmt(n) +
+      '問' +
+      (title
+        ? ' ・ ' + title
+        : all
+          ? view === 'list' || query
+            ? ' ・ タップして選択'
+            : ' ・ タップ・なぞって選択'
+          : '');
   find('#unit-summary').innerHTML = `<b>${esc(heading)}</b><span>${esc(info)}</span>`;
   find('[data-act="use-units"]').disabled = range;
 }
@@ -334,3 +378,64 @@ export function editUnits(act, val) {
 }
 export const selectedUnits = () => picker.selection.value();
 export const unitView = () => picker.view;
+
+// Native vertical scrolling remains available when the grid exceeds the viewport.
+function enableSwipe(box) {
+  let drag = null;
+  let blockClick = false;
+  const layout = () => box.classList.toggle('fits', box.scrollHeight <= box.clientHeight + 1);
+  const observer = new ResizeObserver(layout);
+  observer.observe(box);
+  dialog.addEventListener('close', () => observer.disconnect(), { once: true });
+  box.addEventListener('pointerdown', (e) => {
+    blockClick = false;
+    const cell = e.target.closest('.unit-cell');
+    if (!cell || !box.classList.contains('unit-grid') || !e.isPrimary || e.button !== 0) return;
+    drag = {
+      from: +cell.dataset.val,
+      pointer: e.pointerId,
+      original: picker.selection.value(),
+      start: picker.selection.first,
+      range: picker.range,
+    };
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest('.unit-cell');
+    if (!cell || !box.contains(cell)) return;
+    const to = +cell.dataset.val;
+    if (to === drag.to || (!drag.to && to === drag.from)) return;
+    box.setPointerCapture(e.pointerId);
+    drag.to = to;
+    picker.range = false;
+    picker.last = to;
+    picker.selection.reset();
+    picker.selection.toggle(drag.start ?? drag.from, true);
+    picker.selection.toggle(to, true);
+    paintUnits();
+  });
+  box.addEventListener('pointerup', (e) => {
+    if (drag?.pointer !== e.pointerId) return;
+    blockClick = !!drag.to;
+    drag = null;
+  });
+  box.addEventListener('pointercancel', () => {
+    if (drag?.to && picker) {
+      picker.selection = makePicker(picker.rows, drag.original);
+      picker.range = drag.range;
+      if (drag.start !== null) picker.selection.toggle(drag.start, true);
+      paintUnits();
+    }
+    drag = null;
+  });
+  box.addEventListener(
+    'click',
+    (e) => {
+      if (blockClick && e.detail) {
+        e.stopPropagation();
+        blockClick = false;
+      }
+    },
+    true,
+  );
+}

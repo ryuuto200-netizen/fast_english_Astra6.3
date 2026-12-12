@@ -1,5 +1,7 @@
-import { course, courseId, linkSynonyms } from './course.js';
+import { practicePlan, buildPractice, trackAnswer, initialAnswers, scoped, savedState } from './study.js';
+import { course, courseId, correctedDigest, reconcileCourse, linkSynonyms } from './course.js';
 import {
+  strategyMenu,
   panel,
   books,
   settings,
@@ -66,9 +68,16 @@ function theme() {
 async function activate(id) {
   const custom = id === 'starter' ? null : await read('book:' + id);
   const raw = id === 'starter' ? starter : custom || (id === courseId ? course : null);
-  const book = prepare(parseBook(raw));
+  const book = prepare(parseBook(custom && id === courseId ? reconcileCourse(raw) : raw));
   if (id === courseId) linkSynonyms(book);
   const data = (await read('study:' + id)) || fresh();
+  if (id === courseId && data.quiz) {
+    for (const question of data.quiz.questions)
+      for (const choice of question.choices || []) {
+        if (book.byId.has(choice.id)) choice.text = book.byId.get(choice.id).japanese;
+      }
+  }
+  data.presets ??= [];
   Object.assign(o, { id, book, data }, blankSearch());
   recalc();
 }
@@ -160,18 +169,18 @@ function counter(input, n) {
   parent.querySelector('[data-act="plus"]').disabled = +input.value === 100;
   if (input.id === 'count') {
     o.data.settings.count = +input.value;
-    const n = ui.poolOf(o).length;
+    const n = practicePlan(o).available.length;
     $('#limit').hidden = n >= +input.value;
     $('[data-act="start"]').innerHTML = ui.startText(n, +input.value);
   }
 }
-function start(items, style = 'quiz', amount = o.data.settings.count) {
+function start(items, style = 'quiz', amount = o.data.settings.count, practice = false) {
   if (!items.length) {
     toast('対象の問題がありません。');
     return;
   }
   const begin = () => {
-    o.data.quiz = makeSession(o.book, items, amount, style);
+    o.data.quiz = practice ? buildPractice(o) : makeSession(o.book, items, amount, style);
     save();
     route('quiz', o.view === 'result');
   };
@@ -185,7 +194,7 @@ function start(items, style = 'quiz', amount = o.data.settings.count) {
   else begin();
 }
 function review(mode) {
-  const rows = ui.subset(o, mode);
+  const rows = scoped(o, mode);
   if (!rows.length) {
     sheet(
       modes[mode],
@@ -200,7 +209,7 @@ function review(mode) {
     );
     return;
   }
-  start(rows, 'quiz', Math.min(rows.length, 100));
+  start(rows);
 }
 function answer(choice, cardOutcome) {
   const q = o.data.quiz;
@@ -210,9 +219,16 @@ function answer(choice, cardOutcome) {
   stop();
   const outcome =
     cardOutcome || (choice === -1 ? 'skip' : item.choices[choice].id === item.id ? 'correct' : 'wrong');
-  const attempt = { id: item.id, outcome, ms: Math.round(q.elapsed), time: Date.now() };
+  const attempt = {
+    id: item.id,
+    outcome,
+    ms: Math.round(q.elapsed),
+    time: Date.now(),
+    ...(q.style === 'quiz' ? { timed: true } : {}),
+  };
+  const gap = trackAnswer(o.data, o.book, attempt);
   o.data.attempts.push(attempt);
-  q.responses.push({ ...attempt, choice });
+  q.responses.push({ ...attempt, choice, gap });
   recalc();
   save();
   render();
@@ -230,10 +246,11 @@ function next() {
   window.speechSynthesis?.cancel();
   if (q.index === q.questions.length - 1) {
     q.finished = true;
+    const first = initialAnswers(q);
     o.data.sessions.push({
       time: Date.now(),
-      correct: q.responses.filter((a) => a.outcome === 'correct').length,
-      total: q.questions.length,
+      correct: first.filter((a) => a.outcome === 'correct').length,
+      total: first.length,
       ms: Math.round(q.totalElapsed),
     });
     save();
@@ -283,8 +300,19 @@ function refreshList(reset = false) {
   $('#items').innerHTML = ui.list(o);
 }
 function backup() {
-  const { attempts, favorites, sessions } = o.data;
-  const info = { format: 'fast-english-study', version: 1, book: o.id, attempts, favorites, sessions };
+  const { attempts, favorites, sessions, presets, examDate, laps, settings } = o.data;
+  const info = {
+    format: 'fast-english-study',
+    version: 1,
+    book: o.id,
+    attempts,
+    favorites,
+    sessions,
+    presets,
+    examDate,
+    laps,
+    settings,
+  };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(info)], { type: 'application/json' }));
   a.download = 'astra-records-' + new Date().toISOString().slice(0, 10) + '.json';
@@ -302,10 +330,10 @@ async function upload(file) {
   if (importing === 'restore') {
     if (raw?.book !== o.id || raw?.format !== 'fast-english-study' || raw?.version !== 1)
       throw Error('同じ教材から書き出した学習記録を選んでください。');
-    const data = restore(raw, o.book);
+    const data = { ...restore(raw, o.book), ...savedState(raw, o.book) };
     confirm(
       '記録を復元しますか？',
-      `現在の記録と中断中の練習を、${fmt(data.attempts.length)}件の解答と${fmt(data.favorites.length)}件のお気に入りで置き換えます。`,
+      `現在の学習データと中断中の練習を、${fmt(data.attempts.length)}件の解答と${fmt(data.favorites.length)}件のお気に入りを含むバックアップで置き換えます。`,
       '復元する',
       async () => {
         const updated = { ...o.data, ...data, quiz: null };
@@ -318,14 +346,21 @@ async function upload(file) {
     );
     return;
   }
-  const book = parseBook(raw),
-    id = await fingerprint(book);
+  const book = parseBook(raw);
+  const digest = await fingerprint(book);
+  const id = digest === correctedDigest ? courseId : digest;
   const catalog = [{ id, name: file.name }, ...o.catalog.filter((entry) => entry.id !== id)];
   await write({ initialized: true, catalog, active: id, ['book:' + id]: book });
   o.catalog = catalog;
   await activate(id);
   route('home');
   toast(fmt(book.items.length) + '問を読み込みました。');
+}
+function changeUnits(list) {
+  const s = o.data.settings;
+  if (s.units.join(',') === list.join(',')) return;
+  o.data.previousUnits = s.units;
+  s.units = [...list];
 }
 async function handle(b) {
   const { act, val, id } = b.dataset,
@@ -356,6 +391,66 @@ async function handle(b) {
       o.prefs.goal = clamp($('#target').value);
       await write({ prefs: o.prefs });
       close();
+      render();
+      break;
+    case 'strategy':
+      strategyMenu(o, b);
+      break;
+    case 'choose-strategy':
+      s.strategy = val;
+      close();
+      save();
+      render();
+      break;
+    case 'schedule':
+      sheet(
+        'テスト日',
+        ui.examForm(o),
+        btn('clear-date', '解除', 'secondary') + btn('save-date', '保存', 'primary'),
+      );
+      break;
+    case 'clear-date':
+    case 'save-date': {
+      const date = $('#exam-date');
+      if (act === 'save-date' && !date.reportValidity()) break;
+      o.data.examDate = act === 'save-date' ? date.value : '';
+      close();
+      save();
+      render();
+      break;
+    }
+    case 'presets':
+      sheet('出題範囲', ui.presets(o));
+      break;
+    case 'save-preset': {
+      const name = $('#preset-name').value.trim();
+      if (!name) {
+        toast('範囲の名前を入力してください。');
+        break;
+      }
+      if (o.data.presets.some((p) => p.name === name)) {
+        toast('同じ名前が使われています。');
+        break;
+      }
+      o.data.presets.unshift({ name, units: [...s.units] });
+      await save();
+      close();
+      render();
+      toast('出題範囲を保存しました。');
+      break;
+    }
+    case 'delete-preset':
+      confirm('保存した範囲を削除しますか？', esc(o.data.presets[+val].name), '削除する', () => {
+        o.data.presets.splice(+val, 1);
+        save();
+        render();
+        sheet('出題範囲', ui.presets(o));
+      });
+      break;
+    case 'load-preset':
+      changeUnits(val === 'prev' ? o.data.previousUnits : o.data.presets[+val].units);
+      close();
+      save();
       render();
       break;
     case 'type':
@@ -401,7 +496,7 @@ async function handle(b) {
         o.libraryUnits = list;
         o.limit = 40;
       } else {
-        s.units = list;
+        changeUnits(list);
         save();
       }
       close();
@@ -416,11 +511,11 @@ async function handle(b) {
       break;
     }
     case 'start':
-      start(ui.poolOf(o));
+      start(ui.poolOf(o), 'quiz', s.count, true);
       break;
     case 'newset': {
       const rows = ui.poolOf(o);
-      if (rows.length) start(rows, q.style);
+      if (rows.length) start(rows, q.style, s.count, q.style === 'quiz');
       else {
         route('home', true);
         toast('今の条件で出題できる問題はすべて終わりました。');
@@ -448,7 +543,7 @@ async function handle(b) {
       break;
     case 'repeat':
     case 'retry': {
-      const items = q.responses
+      const items = initialAnswers(q)
         .filter((a) => act === 'repeat' || a.outcome !== 'correct')
         .map((a) => o.book.byId.get(a.id));
       start(items, q.style, items.length);
@@ -485,6 +580,10 @@ async function handle(b) {
       o.limit += 40;
       refreshList();
       break;
+    case 'measure':
+      o.measure = val;
+      render();
+      break;
     case 'period':
       o.period = Number(val);
       render();
@@ -500,7 +599,7 @@ async function handle(b) {
     case 'about':
       sheet(
         '復習のしくみ',
-        `<div class="about"><h3 class="section-label">今日の復習</h3><p>間違いと「わからない」はすぐに復習できます。正解すると、正解した日数に応じて次回までの間隔が1日、3日、7日、14日、30日と延びます。</p><h3 class="section-label">習得の目安</h3><p>2日以上にわたって3回連続で正解すると「習得済み」です。暗記カードの「覚えた」も正解として記録します。</p><h3 class="section-label">復習の範囲</h3><p>ホームの復習では教材全体から最大100問を選びます。範囲を限定するには練習メニューの学習状況を変更してください。</p></div>`,
+        `<div class="about"><h3 class="section-label">今日の復習</h3><p>間違いと「わからない」はすぐに復習できます。正解した日数に応じて1・3・7・14・30日後に復習します。4択で初見3秒以内の正解は3日後、8秒以上かかった正解や誤答直後の正解は翌日です。</p><h3 class="section-label">習得の目安</h3><p>2日以上にわたって3回連続で正解すると「習得済み」です。暗記カードの「覚えた」も正解として記録します。</p><h3 class="section-label">復習の範囲</h3><p>ホームの復習とお気に入りには、練習の教材種別・Unit・問題数が適用されます。苦手克服では「わからない」は3問、不正解は5問を挟んで一度だけ出し直します。残りが少ない場合は最後に出題します。</p></div>`,
       );
       break;
     case 'appearance':

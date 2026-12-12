@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { course, courseId, linkSynonyms } from '../js/course.js';
+import { course, correctedDigest, linkSynonyms } from '../js/course.js';
 import {
   analyze,
   choices,
@@ -20,11 +20,11 @@ linkSynonyms(book);
 const practice = (units) => filter(book, { ...defaults(), units }, analyze([]), []);
 
 test('the included edition matches the imported book and contains all 74 non-empty Units', async () => {
-  assert.equal(await fingerprint(book), courseId);
+  assert.equal(await fingerprint(book), correctedDigest);
   assert.equal(book.items.length, 1084);
   assert.equal(book.items.filter((x) => x.type === 'idiom').length, 875);
   assert.equal(book.items.filter((x) => x.type === 'grammar').length, 209);
-  assert.equal(book.items.filter(flagged).length, 6);
+  assert.equal(book.items.filter(flagged).length, 0);
   const ids = Array.from({ length: 74 }, (_, j) => j + 1);
   assert.deepEqual(
     book.units.map((u) => u.unit),

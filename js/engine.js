@@ -197,8 +197,9 @@ export function analyze(attempts) {
   for (const a of attempts) {
     const d = day(a.time),
       ok = a.outcome === 'correct';
-    const tally = days.get(d) || { n: 0, correct: 0 };
+    const tally = days.get(d) || { n: 0, correct: 0, ms: 0 };
     tally.n++;
+    tally.ms += a.ms;
     if (ok) tally.correct++;
     days.set(d, tally);
     const r = records.get(a.id) || { history: [], correct: 0, streak: 0, days: 0 };
@@ -213,7 +214,13 @@ export function analyze(attempts) {
     }
     r.status = !ok ? 'review' : r.days >= 2 && r.streak >= 3 ? 'mastered' : 'learning';
     r.lastDay = d;
-    r.due = d + [0, 1, 3, 7, 14, 30][Math.min(5, r.days)];
+    let interval = [0, 1, 3, 7, 14, 30][Math.min(5, r.days)];
+    if (ok && a.timed) {
+      if (a.ms >= 8000 || r.history.at(-2)?.outcome === 'wrong' || r.history.at(-2)?.outcome === 'skip')
+        interval = 1;
+      else if (a.ms <= 3000 && r.history.length === 1) interval = 3;
+    }
+    r.due = d + interval;
     records.set(a.id, r);
   }
   const today = day();
@@ -285,7 +292,13 @@ export function restore(raw, book) {
     throw Error('記録に読み取れない項目があります。');
   return {
     attempts: raw.attempts
-      .map(({ id, time, ms, outcome }) => ({ id, time, ms, outcome }))
+      .map(({ id, time, ms, outcome, timed }) => ({
+        id,
+        time,
+        ms,
+        outcome,
+        ...(timed === true ? { timed } : {}),
+      }))
       .sort((a, b) => a.time - b.time),
     favorites: [...new Set(raw.favorites)],
     sessions: raw.sessions
