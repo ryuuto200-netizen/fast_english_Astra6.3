@@ -29,7 +29,7 @@
       // Give it a chance to update before going to the home page.
       const home = () => location.replace('./');
       const oldShell = async () =>
-        (await caches.keys()).some((key) => /^astra-english-shell-[123]$/.test(key));
+        (await caches.keys()).some((key) => /^astra-english-shell-[1234]$/.test(key));
       async function openCourse() {
         const sw = navigator.serviceWorker;
         if (!sw?.controller || !(await oldShell())) return home();

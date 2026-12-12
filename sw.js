@@ -1,4 +1,4 @@
-const CACHE = 'astra-english-shell-4';
+const CACHE = 'astra-english-shell-5';
 const files = [
   './',
   './index.html',

@@ -105,9 +105,12 @@ test('contrast option excludes equivalent meanings and prioritizes near spelling
   const o = setup();
   o.data.settings.format = 'contrast';
   assert.ok(practicePlan(o).available.every((x) => related(book, x.id).similar.length));
-  const q = question(book, 'i177', 'contrast');
-  assert.ok(q.choices.some((c) => c.id === 'i556' || c.id === 'i242'));
-  assert.ok(
-    q.choices.filter((c) => c.id !== q.id).every((c) => !clashes(book.rows.get(q.id), book.rows.get(c.id))),
-  );
+  for (let i = 0; i < 100; i++) {
+    const q = question(book, 'i177', 'contrast');
+    assert.ok(q.choices.some((c) => c.id === 'i556'));
+    assert.ok(q.choices.some((c) => c.id === 'i242'));
+    assert.ok(
+      q.choices.filter((c) => c.id !== q.id).every((c) => !clashes(book.rows.get(q.id), book.rows.get(c.id))),
+    );
+  }
 });

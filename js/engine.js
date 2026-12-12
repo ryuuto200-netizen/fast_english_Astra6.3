@@ -154,6 +154,7 @@ export function prepare(book) {
 export function choices(book, id, rng = Math.random, style = 'quiz', record) {
   const links = related(book, id);
   const near = new Set(links.similar.map((x) => x.item.id));
+  const annotated = new Set(links.similar.filter((x) => x.note).map((x) => x.item.id));
   const same = new Set(links.same.map((x) => x.item.id));
   const lastMistake = record?.history.findLast((a) => a.outcome === 'wrong' && a.selected)?.selected;
   const reverse = style === 'reverse';
@@ -166,6 +167,7 @@ export function choices(book, id, rng = Math.random, style = 'quiz', record) {
       (r.item.type === correct.item.type ? 3 : 0) +
       (r.head === correct.head ? 1.5 : 0) +
       (near.has(r.item.id) ? (style === 'contrast' ? 15 : 3) : 0) +
+      (style === 'contrast' && annotated.has(r.item.id) ? 26 : 0) +
       (lastMistake === r.item.id ? 6 : 0) +
       (r.glossary.length === correct.glossary.length ? 1.25 : 0) -
       Math.min(5, Math.abs(Math.log((correct.size + 2) / (r.size + 2))) * 5) +
